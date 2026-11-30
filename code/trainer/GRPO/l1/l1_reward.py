@@ -2,10 +2,15 @@
 
 The reward of one answer: 0 if it breaks the Layer-1 rules (not V3 JSON, a user_profile_rules violation such as a
 duplicate interest / topic, bad evidence or the wrong language, any interest_name or topic over its label token limit
-in generation tokenizer tokens (no special tokens): 6 when the interest's cited actions are English, else 10; or cut
-at max_tokens), else the mean of two signals, each in [0, 1], minus INTEREST_PENALTY (0.01) per interest beyond
-interest_cap of its input signal count (ceil(1.56 * signals ** 0.4), the SFT labels' mean): the signals see topics only, so
-without it splitting interests is free, and a penalty on every interest collapsed answers to one interest. Both use
+in generation tokenizer tokens (no special tokens): 6 when the interest's cited actions are English, else 10; an
+English interest_name joining concepts (a standalone and / +, a slash or comma, or an & not between two capitals: E1)
+or not in Title Case (E2); or cut
+at max_tokens), else the mean of two signals, each in [0, 1], minus interest_penalty, at least 0:
+INTEREST_PENALTY (0.01) per interest outside interest_band of its input signal count, the rounded SFT [P10, P50] band
+[0.60, 1.03] around interest_target (1.06 * signals ** 0.477, the SFT labels' geometric mean; floor at least 1). The
+signals see topics only, so the interest count is free to them: a penalty on every interest collapsed answers to one
+interest, a cap only let it drift down (nothing pulls it up), and a gentle squared log penalty let it drift up near
+the target, so the penalty is a linear band on both sides. Both use
 the same queries, one per topic written: "<interest name>: <topic>" (topic_query), and both weigh every action by
 how informative it is, from its global frequency (action_freq of the RL data, the occurrences of its normalized text
 over the whole corpus): action_weight = 1 / (1 + action_freq / ACTION_FREQ_HALF_WEIGHT), so a long-tail action counts
@@ -53,7 +58,7 @@ requests spread over them) on the same texts.
 """
 
 import json
-import math
+import re
 import statistics
 import sys
 import time
@@ -76,16 +81,29 @@ from utils import parse_json_object  # noqa: E402
 # the language rule's anchor): English interests keep the tight limit, any other (or mixed / untagged) a looser one.
 MAX_LABEL_TOKENS_EN = 6
 MAX_LABEL_TOKENS_OTHER = 10
+# English interest names (E1): a standalone word joining two concepts ("Movies and Television", "Fitness + Diet"), and
+# a separator joining them: a slash or comma (also full-width), or an & that is not inside an acronym ("Pets & Animals",
+# "Movies&TV"; R&B, M&A, AT&T pass).
+CONCEPT_JOINERS = frozenset({"and", "+"})
+CONCEPT_SEPARATORS = re.compile(r"[/,／，、]|(?<![A-Z])&|&(?![A-Z])")
+# English interest names (E2, Title Case): words that may stay lowercase after the first.
+MINOR_WORDS = frozenset({"a", "an", "the", "and", "or", "nor", "but", "of", "in", "on", "at", "to", "for", "with", "by",
+                         "from", "vs", "via", "as", "per", "into", "over"})
 INVALID_REWARD = 0.0
 REWARD_SIGNALS = ("past_assignment", "future_retrieval")
-# Subtracted from a rule-passing answer's reward per interest beyond interest_cap(input signals): about what 3
-# correctly owned actions of a ~200-action user earn.
+# interest_target = INTEREST_TARGET_SCALE * signals ** INTEREST_TARGET_EXPONENT: the least-squares fit of
+# ln(interest count) on ln(input signal count) over the Layer-1 SFT labels (SFT_User_Profile_L1_gpt56_V3, 287,557 train
+# rows; the 2,810 without interests left out), i.e. their geometric mean, e.g. 3.2 at 10 signals, 4.4 at 20, 6.9 at 50,
+# 9.6 at 100, 13.3 at 200. The labels' P10 is 0.60 times it, median (P50) 1.03, P90 1.60.
+INTEREST_TARGET_SCALE = 1.06
+INTEREST_TARGET_EXPONENT = 0.477
+# Free [floor, cap] interest-count band around interest_target (rounded SFT P10 to P50, floor at least 1):
+# [1, 2] at 5 signals, [2, 3] at 10, [3, 5] at 20, [4, 7] at 50, [6, 10] at 100, [8, 14] at 200.
+INTEREST_FLOOR_RATIO = 0.60
+INTEREST_CAP_RATIO = 1.03
+# Subtracted from a rule-passing answer's reward per interest outside interest_band: about what 3 correctly owned
+# actions of a ~200-action user earn.
 INTEREST_PENALTY = 0.01
-# interest_cap = ceil(INTEREST_CAP_SCALE * signals ** INTEREST_CAP_EXPONENT): the least-squares fit of the mean interest
-# count of the Layer-1 SFT labels (SFT_User_Profile_L1_gpt56_V3, 71,890 train rows) by input signal count, e.g. 4 at 10
-# signals, 6 at 20, 8 at 50, 10 at 100, 13 at 200.
-INTEREST_CAP_SCALE = 1.56
-INTEREST_CAP_EXPONENT = 0.4
 # past_assignment's denominator is at least this share of the visible actions: skipping beyond it is not penalized.
 PAST_COVERAGE_TARGET = 0.7
 # The action_freq at which an action weighs half (action_weight): where the corpus turns from tools, portals and login
@@ -97,6 +115,8 @@ SIGNALS = ("coverage", *REWARD_SIGNALS, *UNWEIGHTED_SIGNALS)  # All logged conte
 # Diagnostic answer-shape metrics; None when the answer has no interest (or, for the topic ones, no topic).
 STRUCTURE_SIGNALS = ("topics_per_interest", "evidence_per_topic", "citations_per_evidence", "interest_name_tokens",
                      "topic_tokens")
+# Diagnostic: the share of an answer's English interests whose name passes E1 and E2; None without English interests.
+NAME_SIGNAL = "name_rule_pass"
 DEFAULT_EMBEDDING_MODEL = "/yufan/open_source_models/Embedding_Model/Qwen3-Embedding-8B"
 SERVED_EMBEDDING_MODEL = "l1-embedding"  # --served-model-name of the vLLM embedding server
 # Seconds an embedding server that failed a request is skipped (the others take its share).
@@ -111,33 +131,59 @@ def embedding_text(text: str, query: bool) -> str:
     return f"Instruct: {EMBEDDING_INSTRUCTION}\nQuery:{text}" if query else text
 
 
-def label_token_limit(interest: dict, action_by_idx: dict[int, str]) -> int:
-    """MAX_LABEL_TOKENS_EN when the actions the interest's topics cite are English, else MAX_LABEL_TOKENS_OTHER."""
+def is_english(interest: dict, action_by_idx: dict[int, str]) -> bool:
+    """Whether the actions the interest's topics cite are English (the language rule's anchor)."""
     actions = [action_by_idx[idx] for topic in interest["topics"] for idx in topic["evidence"] if idx in action_by_idx]
-    return MAX_LABEL_TOKENS_EN if user_profile_rules.detect_language(actions) == "en" else MAX_LABEL_TOKENS_OTHER
+    return user_profile_rules.detect_language(actions) == "en"
+
+
+def joins_concepts(name: str) -> bool:
+    """E1: the name joins concepts with a standalone "and" or "+" word, a slash or comma, or an & that is not between
+    two capitals (R&B, M&A, D&D, AT&T are acronyms and pass)."""
+    return (CONCEPT_SEPARATORS.search(name) is not None
+            or any(word.casefold() in CONCEPT_JOINERS for word in name.split()))
+
+
+def is_title_case(name: str) -> bool:
+    """E2: every word starting with a letter has an uppercase letter (iPhone, K-pop pass; words starting with a digit
+    such as 3D are not checked), except a MINOR_WORDS word after the first."""
+    return all(any(char.isupper() for char in word) for position, word in enumerate(name.split())
+               if word[0].isalpha() and not (position and word in MINOR_WORDS))
 
 
 def judge(content: str, text: str, finish_reason: str | None,
           tokenizer: "PreTrainedTokenizerBase") -> tuple[dict, dict | None]:
     """user_profile_rules.score_example of one Layer-1 answer to the user message `content` (json_valid, violations,
     rule_pass, ...) and the parsed answer when it is JSON-valid. A generation cut at max_tokens gets the violation
-    "truncated" and fails rule_pass. Every interest_name and topic must have at most label_token_limit generation
-    tokens, without special tokens, including interests and topics that earn no retrieval credit."""
+    "truncated" and fails rule_pass. Every interest_name and topic must have at most MAX_LABEL_TOKENS_EN generation
+    tokens (no special tokens) when its interest is English, else MAX_LABEL_TOKENS_OTHER, including interests and
+    topics that earn no retrieval credit; an English interest's name must also name one concept (joins_concepts, E1)
+    in Title Case (is_title_case, E2)."""
     rules = user_profile_rules.score_example([{"role": "user", "content": content}], text)
     if finish_reason == "length":
         rules = {**rules, "violations": rules["violations"] + ["truncated"], "rule_pass": False}
     output = parse_json_object(text) if rules["json_valid"] else None
     if output is not None:
         violations = set(rules["violations"])
+        name_passes = []
         action_by_idx = {signal["idx"]: signal["action"] for signal in input_signals(content)}
         for interest in output["interests"]:
-            limit = label_token_limit(interest, action_by_idx)
+            english = is_english(interest, action_by_idx)
+            limit = MAX_LABEL_TOKENS_EN if english else MAX_LABEL_TOKENS_OTHER
             if len(tokenizer.encode(interest["interest_name"], add_special_tokens=False)) > limit:
                 violations.add("interest_name_too_long")
+            if english:
+                joins, title = joins_concepts(interest["interest_name"]), is_title_case(interest["interest_name"])
+                if joins:
+                    violations.add("interest_name_joins_concepts")
+                if not title:
+                    violations.add("interest_name_not_title_case")
+                name_passes.append(not joins and title)
             if any(len(tokenizer.encode(topic["topic"], add_special_tokens=False)) > limit
                    for topic in interest["topics"]):
                 violations.add("topic_too_long")
-        rules = {**rules, "violations": sorted(violations), "rule_pass": rules["rule_pass"] and not violations}
+        rules = {**rules, "violations": sorted(violations), "rule_pass": rules["rule_pass"] and not violations,
+                 NAME_SIGNAL: statistics.mean(name_passes) if name_passes else None}
     return rules, output
 
 
@@ -182,9 +228,24 @@ def action_weight(freq: int | None) -> float:
     return 1.0 / (1.0 + max(freq or 0, 0) / ACTION_FREQ_HALF_WEIGHT)
 
 
-def interest_cap(n_signals: int) -> int:
-    """The number of interests an answer to `n_signals` input signals may write without INTEREST_PENALTY."""
-    return math.ceil(INTEREST_CAP_SCALE * n_signals ** INTEREST_CAP_EXPONENT)
+def interest_target(n_signals: int) -> float:
+    """The expected number of interests of an answer to `n_signals` input signals (the SFT labels' geometric mean)."""
+    return INTEREST_TARGET_SCALE * max(n_signals, 1) ** INTEREST_TARGET_EXPONENT
+
+
+def interest_band(n_signals: int) -> tuple[int, int]:
+    """The free [floor, cap] interest-count band for `n_signals` input signals (rounded SFT P10 to P50, floor >= 1)."""
+    target = interest_target(n_signals)
+    floor = max(1, round(INTEREST_FLOOR_RATIO * target))
+    cap = max(floor, round(INTEREST_CAP_RATIO * target))
+    return floor, cap
+
+
+def interest_penalty(n_interests: int, n_signals: int) -> float:
+    """Linear penalty outside interest_band: 0 inside [floor, cap], INTEREST_PENALTY per interest below floor or above
+    cap."""
+    floor, cap = interest_band(n_signals)
+    return INTEREST_PENALTY * max(0, floor - n_interests, n_interests - cap)
 
 
 def assign_owners(similarity: list[list[float]], citations: list[set[int]],
@@ -386,7 +447,8 @@ class L1Reward:
         future_freqs of each action of `future` (None: every action weighs 1):
             reward, json_valid, rule_pass, violations, output (the parsed answer, None unless JSON-valid), n_interests,
             coverage, the two REWARD_SIGNALS and their UNWEIGHTED_SIGNALS (0 unless JSON-valid), STRUCTURE_SIGNALS
-            (None unless JSON-valid with interests / topics), and, None unless JSON-valid: queries (per interest, its
+            (None unless JSON-valid with interests / topics), NAME_SIGNAL (None unless JSON-valid with English
+            interests), and, None unless JSON-valid: queries (per interest, its
             topics' queries), past_owners (per visible input action, in prompt order, [interest, topic] of the topic
             owning it; None without topics) and hits (per interest, [position in the distinct next-week actions, rank
             from 1] of the user's next-week actions in the top B whose most similar topic is one of the interest's).
@@ -395,6 +457,7 @@ class L1Reward:
         result = {"reward": INVALID_REWARD, "json_valid": rules["json_valid"], "rule_pass": rules["rule_pass"],
                   "violations": rules["violations"], "output": output, "n_interests": 0,
                   **{name: 0.0 for name in SIGNALS}, **{name: None for name in STRUCTURE_SIGNALS},
+                  NAME_SIGNAL: rules.get(NAME_SIGNAL),
                   "queries": None, "past_owners": None, "hits": None}
         if output is None:
             return result
@@ -455,6 +518,7 @@ class L1Reward:
             "queries": by_interest, "past_owners": past_owners, "hits": hits,
         })
         if rules["rule_pass"]:
-            result["reward"] = (statistics.mean(result[name] for name in REWARD_SIGNALS)
-                                - INTEREST_PENALTY * max(0, len(interests) - interest_cap(len(signals))))
+            # Never below a rule-breaking answer's reward: a far-off interest count must not make breaking a rule pay.
+            result["reward"] = max(INVALID_REWARD, statistics.mean(result[name] for name in REWARD_SIGNALS)
+                                   - interest_penalty(len(interests), len(signals)))
         return result
