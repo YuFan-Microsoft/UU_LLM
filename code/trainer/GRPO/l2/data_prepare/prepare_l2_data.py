@@ -18,8 +18,9 @@ written atomically under <output_dir>/chunks/<split>/, so rerunning the same com
 <output_dir>/<split>.jsonl (test_1w.jsonl, train_1w.jsonl) with generation_info.json; --merge_only only does that step.
 
 Output JSONL fields (8): user_id, language, date (YYYYMMDD end of W0), prompt (the Layer-2 user message),
-prompt_tokens, prev_snapshot (the W-1 layer2_postmerge dict), delta (the W0 layer1_postprocessing dict) and
-future_behaviors (W+1 behaviors as in the source, for reward/evaluation).
+prompt_tokens, prev_snapshot (list of {interest_name, actual_activity, topics} matching prompt Input.snapshot), delta
+(list of {interest_name, actual_activity, topics} matching prompt Input.delta) and future_behaviors (W+1 behaviors as
+in the source, for reward/evaluation).
 
     python prepare_l2_data.py --checkpoint /path/to/qwen35_ckpt
     python prepare_l2_data.py --checkpoint /path/to/qwen35_ckpt --splits test_1w     # test_1w only
@@ -184,15 +185,19 @@ def process_chunk(llm, encode, rows: list[dict], sampling: dict) -> tuple[list[d
             skipped[f"current_week_{mode if mode != 'merge' else 'no_shown_snapshot'}"] += 1
             continue
         prompt_ids, dropped = layer2.fit_prompt(snapshot, cur_delta["interests"], encode)
+        shown_snapshot = snapshot[:len(snapshot) - dropped]
+        if not shown_snapshot:
+            skipped["current_week_no_shown_snapshot"] += 1
+            continue
         row = users[user_id]
         out.append({
             "user_id": user_id,
             "language": row["language"],
             "date": cur_date,
-            "prompt": layer2.build_message(snapshot[:len(snapshot) - dropped], cur_delta["interests"]),
+            "prompt": layer2.build_message(shown_snapshot, cur_delta["interests"]),
             "prompt_tokens": len(prompt_ids),
-            "prev_snapshot": prev_snapshot,
-            "delta": cur_delta,
+            "prev_snapshot": [layer2.project(interest) for interest in shown_snapshot],
+            "delta": [layer2.project(interest) for interest in cur_delta["interests"]],
             "future_behaviors": row["future_behaviors"],
         })
     stats = {"users": len(rows), "kept": len(out), "skipped": dict(skipped),
@@ -287,8 +292,8 @@ def merge(args: argparse.Namespace, chunks: list[dict]) -> None:
     info = {"source": f"{HF_REPO}/{SOURCE_FOLDER} (RL_User_Profile_Layer2)", "checkpoint": args.checkpoint,
             "calendar_anchor": str(CALENDAR_ANCHOR), "window_days": WINDOW_DAYS, "history_weeks": HISTORY_WEEKS,
             "inference_layers": ["layer1 (history_behaviors W-1 + current_behaviors W0)"],
-            "prev_snapshot": "deterministic layer2 init + postmerge from history_behaviors W-1",
-            "delta": "current_behaviors W0 Layer-1 interests",
+            "prev_snapshot": "simplified snapshot matching prompt Input.snapshot: list of {interest_name, actual_activity, topics} (from deterministic layer2 init + postmerge of history_behaviors W-1)",
+            "delta": "simplified delta matching prompt Input.delta: list of {interest_name, actual_activity, topics} (from current_behaviors W0 Layer-1 interests)",
             "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_retries": args.max_retries,
                          "seed": args.seed},
             "engine_preset": args.engine_preset, "splits": {}}
@@ -309,8 +314,8 @@ def merge(args: argparse.Namespace, chunks: list[dict]) -> None:
                             continue
                         row = json.loads(line)
                         sizes["prompt_tokens"].append(row["prompt_tokens"])
-                        sizes["snapshot_interests"].append(len(row["prev_snapshot"]["interests"]))
-                        sizes["delta_interests"].append(len(row["delta"]["interests"]))
+                        sizes["snapshot_interests"].append(len(row["prev_snapshot"]))
+                        sizes["delta_interests"].append(len(row["delta"]))
                         sink.write(line)
         os.replace(tmp_path, out_path)
         info["splits"][split] = {**totals, "output_file": str(out_path), "skipped": dict(skipped),

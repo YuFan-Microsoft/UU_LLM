@@ -8,9 +8,25 @@
 # Several nodes sharing OUTPUT_DIR: add --num_shards N --shard_index I on node I, then --merge_only once.
 set -euo pipefail
 
-: "${CHECKPOINT:?Set CHECKPOINT to the Qwen3.5 checkpoint that runs Layer 1}"
+: "${CHECKPOINT:=}"
+merge_only=false
+for arg in "$@"; do
+   if [[ "$arg" == "--merge_only" ]]; then
+      merge_only=true
+      break
+   fi
+done
+
+ckpt_args=()
+if [[ -n "$CHECKPOINT" ]]; then
+   ckpt_args=(--checkpoint "$CHECKPOINT")
+elif [[ "$merge_only" == false ]]; then
+   echo "Set CHECKPOINT to the Qwen3.5 checkpoint that runs Layer 1 (not needed with --merge_only)" >&2
+   exit 1
+fi
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-$HERE/../../../../../data/RL_User_Profile_Layer2_Prompts}"
 mkdir -p "$OUTPUT_DIR"
-python "$HERE/prepare_l2_data.py" --checkpoint "$CHECKPOINT" --output_dir "$OUTPUT_DIR" "$@" 2>&1 \
+python "$HERE/prepare_l2_data.py" ${ckpt_args[@]+"${ckpt_args[@]}"} --output_dir "$OUTPUT_DIR" "$@" 2>&1 \
    | tee -a "$OUTPUT_DIR/prepare.log"
