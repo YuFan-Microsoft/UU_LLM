@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layer-2 Case Study</title>
+<style>
+:root {
+  --bg: #f5f5f7; --card: #ffffff; --card-2: #fafafc; --text: #1d1d1f; --muted: #6e6e73; --faint: #86868b;
+  --line: rgba(0,0,0,.08); --shadow: 0 1px 2px rgba(0,0,0,.04), 0 6px 24px rgba(0,0,0,.05);
+  --blue: #0071e3; --blue-soft: rgba(0,113,227,.10); --green: #248a3d; --green-soft: rgba(52,199,89,.15);
+  --orange: #c93400; --orange-soft: rgba(255,149,0,.16); --red: #d70015; --red-soft: rgba(255,59,48,.12);
+  --purple: #8944ab; --purple-soft: rgba(175,82,222,.13);
+  --gray-soft: rgba(120,120,128,.12); --header: rgba(245,245,247,.78); --hl: rgba(0,113,227,.11);
+  --hl-green: rgba(52,199,89,.14);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Inter, Roboto, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000; --card: #1c1c1e; --card-2: #232325; --text: #f5f5f7; --muted: #a1a1a6; --faint: #8e8e93;
+    --line: rgba(255,255,255,.10); --shadow: 0 0 0 1px rgba(255,255,255,.06);
+    --blue: #0a84ff; --blue-soft: rgba(10,132,255,.18); --green: #30d158; --green-soft: rgba(48,209,88,.18);
+    --orange: #ff9f0a; --orange-soft: rgba(255,159,10,.18); --red: #ff453a; --red-soft: rgba(255,69,58,.18);
+    --purple: #bf5af2; --purple-soft: rgba(191,90,242,.20);
+    --gray-soft: rgba(142,142,147,.18); --header: rgba(22,22,23,.78); --hl: rgba(10,132,255,.20);
+    --hl-green: rgba(48,209,88,.20);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; letter-spacing: -.01em; }
+button, select { font: inherit; color: inherit; }
+
+header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 24px;
+  background: var(--header); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--line); }
+header .brand { font-weight: 600; font-size: 16px; letter-spacing: -.02em; white-space: nowrap; }
+header .ckpt { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.nav { display: flex; align-items: center; gap: 6px; }
+.btn { border: 0; background: var(--gray-soft); border-radius: 8px; height: 30px; min-width: 30px; padding: 0 10px; cursor: pointer; transition: background .15s; }
+.btn:hover { background: var(--blue-soft); color: var(--blue); }
+select { border: 0; border-radius: 8px; height: 30px; padding: 0 28px 0 10px; background-color: var(--gray-soft); appearance: none; cursor: pointer; outline: none; font-size: 12.5px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+#prompt { max-width: 290px; }
+.seg { display: inline-flex; background: var(--gray-soft); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: transparent; border-radius: 7px; padding: 4px 12px; font-size: 13px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+.overview { max-width: 1680px; margin: 14px auto 0; padding: 0 24px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stat { background: var(--card); box-shadow: var(--shadow); border-radius: 10px; padding: 6px 12px; font-size: 12px; display: inline-flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: 11px; }
+.stat b { font-weight: 600; font-size: 13px; }
+.stat.good b { color: var(--green); }
+.stat.warn b { color: var(--orange); }
+
+.layout { display: grid; grid-template-columns: minmax(360px, 5fr) 6fr; gap: 20px; padding: 14px 24px 64px; max-width: 1680px; margin: 0 auto; }
+@media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } .input { position: static !important; max-height: none !important; } }
+.card { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); }
+.input { position: sticky; top: 72px; max-height: calc(100vh - 90px); display: flex; flex-direction: column; overflow: hidden; }
+.input .head { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }
+.input h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.input .meta { font-size: 12px; color: var(--muted); margin-top: 3px; font-family: var(--mono); }
+.pane-scroll { overflow-y: auto; flex: 1; padding: 10px 12px 14px; }
+.sec-title { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 6px 6px 6px; margin-top: 6px; }
+.sec-title:first-child { margin-top: 0; }
+
+.item { padding: 9px 11px; border-radius: 11px; border: 1px solid transparent; transition: background .12s, border-color .12s; cursor: default; }
+.item + .item { margin-top: 4px; }
+.item:hover { background: var(--card-2); border-color: var(--line); }
+.item.hl-blue { background: var(--hl); border-color: rgba(0,113,227,.28); }
+.item.hl-green { background: var(--hl-green); border-color: rgba(52,199,89,.32); }
+.item .row-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.item .nm { font-weight: 600; font-size: 13.5px; }
+.item .act { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+.topics { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.tp { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--gray-soft); color: var(--text); }
+.tp.shared { background: var(--blue-soft); color: var(--blue); font-weight: 500; }
+.tp.snap-side { background: var(--purple-soft); color: var(--purple); }
+.tp.delta-side { background: var(--gray-soft); color: var(--text); }
+
+.pill { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.p-merge { background: var(--blue-soft); color: var(--blue); }
+.p-add { background: var(--green-soft); color: var(--green); }
+.p-keep { background: var(--gray-soft); color: var(--muted); }
+.p-miss { background: var(--red-soft); color: var(--red); }
+.p-warn { background: var(--orange-soft); color: var(--orange); }
+.p-lang { background: var(--gray-soft); color: var(--text); font-family: var(--mono); }
+
+details.future { border-top: 1px solid var(--line); }
+details.future summary { cursor: pointer; padding: 10px 18px; font-size: 12px; color: var(--blue); list-style: none; }
+details.future summary::-webkit-details-marker { display: none; }
+details.future .sigs { max-height: 240px; overflow-y: auto; padding: 0 8px 10px; }
+.sig { display: grid; grid-template-columns: 72px auto 1fr; gap: 8px; align-items: baseline; padding: 3px 10px; border-radius: 7px; font-size: 12px; }
+.sig .d { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sig .a { word-break: break-word; }
+.src { font-size: 10px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+pre.minput { margin: 0 14px 14px; padding: 12px; border-radius: 10px; background: var(--gray-soft); max-height: 320px; font-size: 11.5px; }
+
+.rollouts { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ro .top { display: flex; align-items: center; gap: 8px; padding: 14px 18px 0; flex-wrap: wrap; }
+.ro .id { font-weight: 600; font-size: 15px; letter-spacing: -.02em; }
+.badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.b-pass { background: var(--green-soft); color: var(--green); }
+.b-rule { background: var(--orange-soft); color: var(--orange); }
+.b-invalid { background: var(--red-soft); color: var(--red); }
+.b-trunc { background: var(--gray-soft); color: var(--muted); }
+.rewards { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 18px 12px; border-bottom: 1px solid var(--line); }
+.r { font-size: 11.5px; padding: 3px 8px; border-radius: 7px; background: var(--gray-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.r span { color: var(--muted); font-family: var(--mono); font-size: 10.5px; margin-right: 5px; }
+.r.v { background: var(--red-soft); color: var(--red); }
+.body { padding: 12px 18px 18px; }
+
+.group-head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 8px; display: flex; align-items: center; gap: 8px; }
+.group-head:first-child { margin-top: 2px; }
+
+.dec { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card-2); transition: background .12s, border-color .12s, box-shadow .12s; }
+.dec + .dec { margin-top: 8px; }
+.dec:hover, .dec.hl-blue { border-color: rgba(0,113,227,.38); box-shadow: 0 2px 12px rgba(0,113,227,.08); }
+.dec.add-card:hover, .dec.add-card.hl-green { border-color: rgba(52,199,89,.42); box-shadow: 0 2px 12px rgba(52,199,89,.08); }
+.dec .dtop { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.dec .flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.dec .src-tag { font-weight: 500; padding: 1px 7px; border-radius: 6px; background: var(--gray-soft); }
+.dec .src-tag.snap { background: var(--purple-soft); color: var(--purple); }
+.dec .src-tag.bad { background: var(--red-soft); color: var(--red); }
+.dec .arrow { color: var(--faint); font-weight: 600; }
+.dec .merged-nm { font-weight: 600; font-size: 14.5px; color: var(--text); }
+.dec .act { font-size: 13px; color: var(--text); margin-top: 7px; line-height: 1.5; }
+.dec .act b { color: var(--muted); font-weight: 500; font-size: 11.5px; margin-right: 6px; text-transform: uppercase; letter-spacing: .02em; }
+
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line); }
+@media (max-width: 720px) { .compare { grid-template-columns: 1fr; } }
+.side { font-size: 12px; color: var(--muted); }
+.side .slab { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--faint); margin-bottom: 3px; }
+.side .sact { margin-top: 4px; font-size: 11.5px; line-height: 1.4; }
+
+.hint { margin-top: 7px; font-size: 11.5px; color: var(--orange); background: var(--orange-soft); padding: 4px 9px; border-radius: 8px; display: inline-block; }
+
+details.untouched { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.untouched summary { cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 500; list-style: none; }
+details.untouched summary::-webkit-details-marker { display: none; }
+.untouched-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.u-chip { font-size: 12px; padding: 3px 9px; border-radius: 8px; background: var(--gray-soft); color: var(--muted); cursor: default; }
+.u-chip:hover { color: var(--text); background: var(--hl); }
+
+pre { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 640px; overflow: auto; }
+.empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+.note { font-size: 12px; color: var(--red); margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Layer-2 Case Study</div>
+  <div class="ckpt" id="ckpt"></div>
+  <select id="filter" title="Filter cases"></select>
+  <div class="seg" id="view"><button class="on" data-v="rendered">Rendered</button><button data-v="raw">Raw</button></div>
+  <div class="nav"><button class="btn" id="prev" title="Previous case (k)">‹</button><select id="prompt"></select><button class="btn" id="next" title="Next case (j)">›</button></div>
+</header>
+<div class="overview" id="overview"></div>
+<div class="layout">
+  <div class="card input">
+    <div class="head"><h2 id="ptitle"></h2><div class="meta" id="pmeta"></div></div>
+    <div class="pane-scroll" id="leftpane"></div>
+    <details class="future"><summary id="fsum"></summary><div class="sigs" id="future"></div></details>
+    <details class="future"><summary>Model input (exact prompt text)</summary><pre class="minput" id="minput"></pre></details>
+  </div>
+  <div class="rollouts" id="rollouts"></div>
+</div>
+
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const norm = s => String(s ?? "").trim().toLowerCase();
+const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+const HUES = {MSN: 211, Bing: 174, Edge: 142, Uet: 266, Ads: 30, ChromeImports: 48, Shopping: 330, Copilot: 240};
+function src(name) {
+  const h = HUES[name] ?? 0, s = name in HUES ? 70 : 0;
+  return `<span class="src" style="background:${dark ? `hsla(${h},${s}%,55%,.22)` : `hsla(${h},${s}%,50%,.13)`};color:${dark ? `hsl(${h},${s}%,72%)` : `hsl(${h},${s}%,32%)`}">${esc(name)}</span>`;
+}
+const pct = v => v == null ? "–" : `${(v * 100).toFixed(1)}%`;
+
+const S = D.settings || {};
+const SUM = D.summary || {};
+$("ckpt").textContent = S.checkpoint ? `${S.checkpoint}  ·  ${S.split || ""}  ·  T ${S.temperature}  ·  top-p ${S.top_p}` : "";
+
+function renderOverview() {
+  const items = [
+    ["Cases", SUM.prompts ?? D.prompts.length, ""],
+    ["JSON Valid", pct(SUM.json_valid), SUM.json_valid === 1 ? "good" : "warn"],
+    ["Rule Pass", pct(SUM.rule_pass), SUM.rule_pass >= 0.95 ? "good" : "warn"],
+    ["Merge Rate", pct(SUM.merge_ratio), ""],
+    ["Merges / Adds", `${SUM.total_merges ?? 0} / ${SUM.total_adds ?? 0}`, ""],
+    ["Avg Snapshot → After", SUM.avg_snapshot != null ? `${SUM.avg_snapshot.toFixed(1)} → ${SUM.avg_after.toFixed(1)}` : "–", ""],
+  ];
+  if (SUM.cases_with_missed_merge_hint) {
+    items.push(["Overlap on Add", `${SUM.cases_with_missed_merge_hint} cases`, "warn"]);
+  }
+  $("overview").innerHTML = items.map(([k, v, cls]) => `<div class="stat ${cls}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+}
+
+function buildFilters() {
+  const langs = [...new Set(D.prompts.map(p => p.language).filter(Boolean))].sort();
+  const opts = [
+    ["all", `All (${D.prompts.length})`],
+    ["fail", `Rule broken / Invalid (${D.prompts.filter(p => !p.samples[0].metrics.rule_pass).length})`],
+    ["hint", `Add w/ topic overlap (${D.prompts.filter(p => p.samples[0].has_overlap_hint).length})`],
+    ["has_merge", `Has merge (${D.prompts.filter(p => p.samples[0].metrics.n_merge > 0).length})`],
+    ["all_add", `No merges / All add (${D.prompts.filter(p => p.samples[0].metrics.json_valid && p.samples[0].metrics.n_merge === 0).length})`],
+    ...langs.map(l => [`lang:${l}`, `Lang: ${l} (${D.prompts.filter(p => p.language === l).length})`]),
+  ];
+  $("filter").innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join("");
+}
+
+let filtered = D.prompts.map((_, i) => i);
+let pos = 0;
+let view = "rendered";
+
+function applyFilter() {
+  const f = $("filter").value;
+  filtered = D.prompts.map((p, i) => [p, i]).filter(([p]) => {
+    const s0 = p.samples[0];
+    if (f === "all") return true;
+    if (f === "fail") return !s0.metrics.rule_pass;
+    if (f === "hint") return Boolean(s0.has_overlap_hint);
+    if (f === "has_merge") return s0.metrics.n_merge > 0;
+    if (f === "all_add") return s0.metrics.json_valid && s0.metrics.n_merge === 0;
+    if (f.startsWith("lang:")) return p.language === f.slice(5);
+    return true;
+  }).map(([, i]) => i);
+  $("prompt").innerHTML = filtered.map((idx, k) => {
+    const p = D.prompts[idx], m = p.samples[0].metrics;
+    const mark = !m.json_valid ? "✗" : m.rule_pass ? "✓" : "!";
+    return `<option value="${k}">${mark} #${p.id} · ${p.language || "?"} · ${p.prev_snapshot.length}S + ${p.delta.length}D (${m.n_merge}M/${m.n_add}A)</option>`;
+  }).join("");
+  pos = 0;
+  render();
+}
+
+function signalRows(list) {
+  return list.map(s => `<div class="sig"><span class="d">${esc(s[0])}</span>${src(s[1])}<span class="a">${esc(s[2])}</span></div>`).join("");
+}
+
+function raw(text) {
+  try { return `<pre>${esc(JSON.stringify(JSON.parse(text), null, 2))}</pre>`; } catch { return `<pre>${esc(text)}</pre>`; }
+}
+
+function findIndexByName(list, name) {
+  const exact = list.findIndex(x => x.interest_name === name);
+  if (exact !== -1) return exact;
+  const target = norm(name);
+  return list.findIndex(x => norm(x.interest_name) === target);
+}
+
+function renderLeft(p, sample) {
+  const decisions = (sample.output && Array.isArray(sample.output.decisions)) ? sample.output.decisions : [];
+  const snapMergeCounts = new Array(p.prev_snapshot.length).fill(0);
+  const deltaStatus = new Array(p.delta.length).fill(null);
+
+  decisions.forEach((d, di) => {
+    const dIdx = findIndexByName(p.delta, d.delta_interest_name);
+    if (d.action === "merge") {
+      const sIdx = findIndexByName(p.prev_snapshot, d.snapshot_interest_name);
+      if (sIdx !== -1) snapMergeCounts[sIdx] += 1;
+      if (dIdx !== -1) deltaStatus[dIdx] = {action: "merge", di, sIdx};
+    } else if (d.action === "add") {
+      if (dIdx !== -1) deltaStatus[dIdx] = {action: "add", di, sIdx: -1};
+    }
+  });
+
+  const snapHtml = p.prev_snapshot.map((it, si) => {
+    const cnt = snapMergeCounts[si];
+    const pill = cnt > 0 ? `<span class="pill p-merge">Merged ×${cnt}</span>` : `<span class="pill p-keep">Untouched</span>`;
+    return `<div class="item" data-side="snap" data-idx="${si}">
+      <div class="row-top"><span class="nm">${esc(it.interest_name)}</span>${pill}</div>
+      <div class="topics">${(it.topics || []).map(t => `<span class="tp">${esc(t)}</span>`).join("")}</div>
+      <div class="act">${esc(it.actual_activity)}</div>
+    </div>`;
+  }).join("");
+
+  const deltaHtml = p.delta.map((it, di) => {
+    const st = deltaStatus[di];
+    const pill = !st ? `<span class="pill p-miss">Uncovered</span>`
+      : st.action === "merge" ? `<span class="pill p-merge">→ Merge</span>`
+      : `<span class="pill p-add">＋ Add</span>`;
+    return `<div class="item" data-side="delta" data-idx="${di}">
+      <div class="row-top"><span class="nm">${esc(it.interest_name)}</span>${pill}</div>
+      <div class="topics">${(it.topics || []).map(t => `<span class="tp">${esc(t)}</span>`).join("")}</div>
+      <div class="act">${esc(it.actual_activity)}</div>
+    </div>`;
+  }).join("");
+
+  $("leftpane").innerHTML =
+    `<div class="sec-title"><span>Snapshot · W-1 (${p.prev_snapshot.length})</span></div>${snapHtml}` +
+    `<div class="sec-title"><span>Delta · W0 (${p.delta.length})</span></div>${deltaHtml}`;
+}
+
+function renderDecisions(p, sample) {
+  const decisions = sample.output.decisions || [];
+  if (!decisions.length) return `<div class="empty">No decisions returned.</div>`;
+
+  const merges = [], adds = [], touchedSnap = new Set();
+  decisions.forEach((d, idx) => {
+    const dIdx = findIndexByName(p.delta, d.delta_interest_name);
+    const sIdx = d.action === "merge" ? findIndexByName(p.prev_snapshot, d.snapshot_interest_name) : -1;
+    if (sIdx !== -1) touchedSnap.add(sIdx);
+    (d.action === "merge" ? merges : adds).push({d, idx, dIdx, sIdx});
+  });
+
+  const renderMergeCard = ({d, idx, dIdx, sIdx}) => {
+    const deltaObj = dIdx !== -1 ? p.delta[dIdx] : null;
+    const snapObj = sIdx !== -1 ? p.prev_snapshot[sIdx] : null;
+    const dTopics = deltaObj ? (deltaObj.topics || []) : [];
+    const sTopics = snapObj ? (snapObj.topics || []) : [];
+    const dSet = new Set(dTopics.map(norm)), sSet = new Set(sTopics.map(norm));
+    const renamed = snapObj && norm(d.merged_interest_name) !== norm(snapObj.interest_name);
+    return `<div class="dec merge-card" data-di="${idx}" data-didx="${dIdx}" data-sidx="${sIdx}">
+      <div class="dtop">
+        <span class="pill p-merge">MERGE</span>
+        <div class="flow">
+          <span class="src-tag ${dIdx === -1 ? "bad" : ""}" title="Delta interest">${esc(d.delta_interest_name)}</span>
+          <span class="arrow">+</span>
+          <span class="src-tag snap ${sIdx === -1 ? "bad" : ""}" title="Snapshot interest">${esc(d.snapshot_interest_name)}</span>
+          <span class="arrow">→</span>
+          <span class="merged-nm">${esc(d.merged_interest_name)}</span>
+        </div>
+        ${renamed ? `<span class="pill p-keep">renamed</span>` : ""}
+        ${dIdx === -1 ? `<span class="pill p-miss">unknown delta</span>` : ""}
+        ${sIdx === -1 ? `<span class="pill p-miss">unknown snapshot</span>` : ""}
+      </div>
+      <div class="act"><b>Merged</b>${esc(d.merged_actual_activity)}</div>
+      <div class="compare">
+        <div class="side">
+          <div class="slab">Delta (W0) · ${dTopics.length} topics</div>
+          <div class="topics">${dTopics.map(t => `<span class="tp ${sSet.has(norm(t)) ? "shared" : "delta-side"}">${esc(t)}</span>`).join("")}</div>
+          ${deltaObj ? `<div class="sact">${esc(deltaObj.actual_activity)}</div>` : ""}
+        </div>
+        <div class="side">
+          <div class="slab">Snapshot (W-1) · ${sTopics.length} topics</div>
+          <div class="topics">${sTopics.map(t => `<span class="tp ${dSet.has(norm(t)) ? "shared" : "snap-side"}">${esc(t)}</span>`).join("")}</div>
+          ${snapObj ? `<div class="sact">${esc(snapObj.actual_activity)}</div>` : ""}
+        </div>
+      </div>
+    </div>`;
+  };
+
+  const renderAddCard = ({d, idx, dIdx}) => {
+    const deltaObj = dIdx !== -1 ? p.delta[dIdx] : null;
+    const dTopics = deltaObj ? (deltaObj.topics || []) : [];
+    const dSet = new Set(dTopics.map(norm));
+    const overlaps = [];
+    p.prev_snapshot.forEach(s => {
+      const shared = (s.topics || []).filter(t => dSet.has(norm(t)));
+      if (shared.length || norm(s.interest_name) === norm(d.delta_interest_name)) {
+        overlaps.push(`${s.interest_name}${shared.length ? ` (${shared.slice(0, 3).join(", ")})` : " (same name)"}`);
+      }
+    });
+    const edited = deltaObj && (d.actual_activity || "").trim() !== (deltaObj.actual_activity || "").trim();
+    return `<div class="dec add-card" data-di="${idx}" data-didx="${dIdx}" data-sidx="-1">
+      <div class="dtop">
+        <span class="pill p-add">ADD</span>
+        <span class="merged-nm">${esc(d.delta_interest_name)}</span>
+        ${edited ? `<span class="pill p-keep">activity rewritten</span>` : ""}
+        ${dIdx === -1 ? `<span class="pill p-miss">unknown delta</span>` : ""}
+      </div>
+      <div class="act"><b>Activity</b>${esc(d.actual_activity)}</div>
+      ${dTopics.length ? `<div class="topics">${dTopics.map(t => `<span class="tp">${esc(t)}</span>`).join("")}</div>` : ""}
+      ${overlaps.length ? `<div class="hint">Potential overlap with snapshot: ${esc(overlaps.join(" · "))}</div>` : ""}
+    </div>`;
+  };
+
+  const untouched = p.prev_snapshot.map((s, i) => [s, i]).filter(([, i]) => !touchedSnap.has(i));
+  return (merges.length ? `<div class="group-head">Merges (${merges.length})</div>${merges.map(renderMergeCard).join("")}` : "") +
+    (adds.length ? `<div class="group-head">Adds (${adds.length})</div>${adds.map(renderAddCard).join("")}` : "") +
+    (untouched.length ? `<details class="untouched"><summary>Untouched snapshot interests kept (${untouched.length})</summary>
+      <div class="untouched-list">${untouched.map(([s, i]) => `<span class="u-chip" data-sidx="${i}">${esc(s.interest_name)}</span>`).join("")}</div>
+    </details>` : "");
+}
+
+function clearHighlights() {
+  document.querySelectorAll(".hl-blue, .hl-green").forEach(el => el.classList.remove("hl-blue", "hl-green"));
+}
+
+function scrollIntoPane(el) {
+  const box = $("leftpane");
+  if (!el || !box) return;
+  const top = el.offsetTop - box.offsetTop;
+  if (top < box.scrollTop || top + el.offsetHeight > box.scrollTop + box.clientHeight) {
+    box.scrollTo({top: Math.max(0, top - 36), behavior: "smooth"});
+  }
+}
+
+function wireInteractions() {
+  $("rollouts").querySelectorAll(".dec").forEach(card => {
+    const dIdx = +card.dataset.didx, sIdx = +card.dataset.sidx;
+    const cls = card.classList.contains("merge-card") ? "hl-blue" : "hl-green";
+    card.addEventListener("mouseenter", () => {
+      clearHighlights();
+      card.classList.add(cls);
+      const dEl = dIdx >= 0 ? $("leftpane").querySelector(`.item[data-side="delta"][data-idx="${dIdx}"]`) : null;
+      const sEl = sIdx >= 0 ? $("leftpane").querySelector(`.item[data-side="snap"][data-idx="${sIdx}"]`) : null;
+      if (dEl) dEl.classList.add(cls);
+      if (sEl) { sEl.classList.add("hl-blue"); scrollIntoPane(sEl); } else if (dEl) { scrollIntoPane(dEl); }
+    });
+    card.addEventListener("mouseleave", clearHighlights);
+  });
+
+  $("rollouts").querySelectorAll(".u-chip").forEach(chip => {
+    const sIdx = +chip.dataset.sidx;
+    chip.addEventListener("mouseenter", () => {
+      clearHighlights();
+      const sEl = $("leftpane").querySelector(`.item[data-side="snap"][data-idx="${sIdx}"]`);
+      if (sEl) { sEl.classList.add("hl-blue"); scrollIntoPane(sEl); }
+    });
+    chip.addEventListener("mouseleave", clearHighlights);
+  });
+
+  $("leftpane").querySelectorAll(".item").forEach(it => {
+    const side = it.dataset.side, idx = +it.dataset.idx;
+    it.addEventListener("mouseenter", () => {
+      clearHighlights();
+      const attr = side === "snap" ? "data-sidx" : "data-didx";
+      const matches = $("rollouts").querySelectorAll(`.dec[${attr}="${idx}"]`);
+      const cls = matches.length && matches[0].classList.contains("add-card") ? "hl-green" : "hl-blue";
+      it.classList.add(cls);
+      matches.forEach(m => m.classList.add(cls));
+    });
+    it.addEventListener("mouseleave", clearHighlights);
+  });
+}
+
+function render() {
+  if (!filtered.length) {
+    $("ptitle").textContent = "No matching cases";
+    $("pmeta").textContent = "";
+    $("leftpane").innerHTML = `<div class="empty" style="padding:12px">Try another filter.</div>`;
+    $("rollouts").innerHTML = "";
+    return;
+  }
+  const p = D.prompts[filtered[pos]];
+  $("prompt").value = pos;
+  $("ptitle").innerHTML = `Case #${p.id} <span class="pill p-lang">${esc(p.language || "?")}</span>`;
+  $("pmeta").textContent = `${p.user_id} · ${p.date || ""} · ${p.prev_snapshot.length} snapshot + ${p.delta.length} delta · ${p.prompt_tokens} tokens`;
+  renderLeft(p, p.samples[0]);
+  $("fsum").textContent = `Next-week behaviors (${p.future.length})`;
+  $("future").innerHTML = signalRows(p.future);
+  $("minput").textContent = p.model_input || p.prompt || "";
+
+  $("rollouts").innerHTML = p.samples.map((s, k) => {
+    const m = s.metrics, truncated = s.violations.includes("truncated");
+    const badge = !m.json_valid ? `<span class="badge b-invalid">invalid JSON</span>`
+      : m.rule_pass ? `<span class="badge b-pass">pass</span>`
+      : `<span class="badge b-rule">rule broken</span>`;
+    const pills = [
+      ["merge", `${m.n_merge}/${m.n_decisions} (${pct(m.merge_ratio)})`],
+      ["add", m.n_add],
+      ["profile", `${m.n_snapshot} → ${m.n_after}`],
+      ["output_tokens", m.output_tokens ?? "–"],
+    ].map(([label, val]) => `<span class="r"><span>${esc(label)}</span>${esc(val)}</span>`).join("")
+      + s.violations.filter(v => v !== "truncated").map(v => `<span class="r v">${esc(v)}</span>`).join("");
+    const note = truncated ? "Cut off at max_tokens, so the JSON is incomplete. Raw text below."
+      : "Not valid Layer-2 JSON (does not parse, or keys / types differ from the trained schema). Raw text below.";
+    const body = view === "raw" ? raw(s.text) : s.output ? renderDecisions(p, s) : `<div class="note">${note}</div>${raw(s.text)}`;
+    const title = p.samples.length > 1 ? `Rollout ${k}` : "Decisions";
+    return `<div class="card ro"><div class="top"><span class="id">${title}</span>${badge}${truncated ? `<span class="badge b-trunc">truncated</span>` : ""}
+      </div><div class="rewards">${pills}</div><div class="body">${body}</div></div>`;
+  }).join("");
+  wireInteractions();
+}
+
+function go(i) {
+  if (!filtered.length) return;
+  pos = Math.max(0, Math.min(filtered.length - 1, i));
+  render();
+  scrollTo({top: 0});
+  $("leftpane").scrollTop = 0;
+}
+$("filter").addEventListener("change", applyFilter);
+$("prompt").addEventListener("change", e => go(+e.target.value));
+$("prev").addEventListener("click", () => go(pos - 1));
+$("next").addEventListener("click", () => go(pos + 1));
+$("view").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  view = b.dataset.v;
+  $("view").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  render();
+});
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.key === "j") go(pos + 1);
+  if (e.key === "k") go(pos - 1);
+});
+
+renderOverview();
+buildFilters();
+applyFilter();
+</script>
+</body>
+</html>
