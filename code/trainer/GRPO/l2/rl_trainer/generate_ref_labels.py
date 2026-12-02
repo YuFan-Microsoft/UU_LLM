@@ -3,7 +3,7 @@
 
 Reads every Parquet shard of RL_User_Profile_Layer2_inferred (`test_1w-*.parquet`, `train_1w-*.parquet`) from
 --input_dir or Hugging Face, runs multi-GPU vLLM inference with the fixed SFT --checkpoint (one engine per visible GPU,
---n samples per prompt, default 5), aggregates per-delta majority-vote (action, snapshot_interest_name) over 3-rule
+--n samples per prompt, default 9), aggregates per-delta majority-vote (action, snapshot_interest_name) over 3-rule
 gate-passing outputs, appends a uniform `ref_decisions` Parquet column to each shard, and optionally uploads the
 updated shards + `ref_labels_info.json` back to Hugging Face (`--upload`).
 
@@ -546,7 +546,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT,
                         help="Fixed SFT checkpoint used to generate reference merge/add labels")
     parser.add_argument("--splits", nargs="+", choices=SPLITS, default=list(DEFAULT_SPLITS))
-    parser.add_argument("--n", type=int, default=5,
+    parser.add_argument("--n", type=int, default=9,
                         help="Samples per prompt for per-delta majority vote (use --n 1 --temperature 0 for greedy)")
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top_p", type=float, default=0.8)

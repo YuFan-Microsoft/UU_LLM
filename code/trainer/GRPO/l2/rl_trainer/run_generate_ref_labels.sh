@@ -17,7 +17,7 @@
 #   OUTPUT_DIR       local dir for labeled parquet shards (default: outputs/data/RL_User_Profile_Layer2_inferred_ref_n<N>)
 #   INPUT_DIR        optional local source parquet dir (default: auto-downloads from HF into $OUTPUT_DIR/.source_cache)
 #   SPLITS           space-separated splits (default: "test_1w train_1w")
-#   REF_N            samples per prompt for per-delta majority vote (default: 5; set REF_N=1 REF_TEMPERATURE=0 for greedy)
+#   REF_N            samples per prompt for per-delta majority vote (default: 9; set REF_N=1 REF_TEMPERATURE=0 for greedy)
 #   REF_TEMPERATURE  sampling temperature (default: 0.6)
 #   REF_TOP_P        sampling top_p (default: 0.8)
 #   ENGINE_PRESET    vLLM preset from run_inference.py (default: best)
@@ -37,7 +37,7 @@ export PYTHONUNBUFFERED=1
 
 DEFAULT_CHECKPOINT=/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT
 CHECKPOINT=${CHECKPOINT:-$DEFAULT_CHECKPOINT}
-REF_N=${REF_N:-5}
+REF_N=${REF_N:-9}
 REF_TEMPERATURE=${REF_TEMPERATURE:-0.6}
 REF_TOP_P=${REF_TOP_P:-0.8}
 SEED=${SEED:-0}

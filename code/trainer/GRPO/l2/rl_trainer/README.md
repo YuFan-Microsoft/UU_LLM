@@ -5,7 +5,7 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
 ## Files
 
 - `generate_ref_labels.py` / `run_generate_ref_labels.sh`: **One-time offline HF dataset labeling** — runs multi-GPU vLLM with
-  the fixed SFT checkpoint (`--n 5` majority vote over 3-rule gate-passing samples, resumable per Parquet shard across
+  the fixed SFT checkpoint (`--n 9` majority vote over 3-rule gate-passing samples, resumable per Parquet shard across
   all 41 shards of `RL_User_Profile_Layer2_inferred`) to append a fixed `ref_decisions` column
   (`[{"delta_interest_name", "action", "snapshot_interest_name"}]`) and upload back to Hugging Face.
 - `rl_data.py`: loads `RL_User_Profile_Layer2_inferred` (`train_1w` / `test_1w`, including `ref_decisions`) from
