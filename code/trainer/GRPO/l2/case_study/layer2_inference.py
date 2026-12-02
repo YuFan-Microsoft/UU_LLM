@@ -316,15 +316,31 @@ def score_l2_sample(row: dict, sample: dict, check_language: bool) -> dict:
             snap_names = {i["interest_name"] for i in row["prev_snapshot"]}
             delta_names = [i["interest_name"] for i in row["delta"]]
             counts = Counter()
+            merges_by_snap: dict[str, list[tuple[str, str]]] = {}
             for d in output.get("decisions", []):
                 dn = d.get("delta_interest_name", "")
                 counts[dn] += 1
-                if d.get("action") == "merge" and d.get("snapshot_interest_name") not in snap_names:
-                    violations.add("unknown_snapshot_name")
+                if d.get("action") == "merge":
+                    sn = d.get("snapshot_interest_name", "")
+                    if sn not in snap_names:
+                        violations.add("unknown_snapshot_name")
+                    ns = user_profile_rules.normalize_name(sn)
+                    if ns:
+                        merges_by_snap.setdefault(ns, []).append(
+                            (user_profile_rules.normalize_name(dn),
+                             user_profile_rules.normalize_name(d.get("merged_interest_name", "")))
+                        )
             if any(counts[name] == 0 for name in delta_names):
                 violations.add("delta_not_covered")
             if any(c > 1 for c in counts.values()):
                 violations.add("delta_decided_twice")
+            for ns, entries in merges_by_snap.items():
+                if len(entries) == 1:
+                    nd, nm = entries[0]
+                    if nd == ns != nm:
+                        violations.add("same_name_merge_renamed")
+                elif len({nm for _, nm in entries}) > 1:
+                    violations.add("conflicting_merged_names")
         result = {
             "json_valid": json_valid,
             "violations": sorted(violations),

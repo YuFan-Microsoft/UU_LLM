@@ -61,7 +61,8 @@ RULES = {
     "delta_not_covered": "An input delta interest has no decision",
     "delta_decided_twice": "An input delta interest has more than one decision",
     # B. contradictory merge results
-    "same_name_merge_renamed": "A delta merged into the snapshot interest with its own name is renamed by the merge",
+    "same_name_merge_renamed": "A single delta merged into the snapshot interest with its own name is renamed by the merge",
+    "conflicting_merged_names": "Multiple deltas merged into the same snapshot interest do not share one merged_interest_name",
     "add_name_matches_snapshot": "An added interest has the same normalized name as a snapshot interest",
     "result_name_collides_snapshot": "A merged/added name equals an untouched snapshot interest's name",
     "duplicate_result_name": "Two resulting interests share the same normalized name",
@@ -112,6 +113,7 @@ def structural_violations(record: dict) -> set[str]:
 
     decided: Counter[str] = Counter()
     merge_names_by_target: defaultdict[str, set[str]] = defaultdict(set)
+    merges_by_target: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
     added_names: list[str] = []
     for decision in decisions:
         action = decision.get("action") if isinstance(decision, dict) else None
@@ -134,9 +136,10 @@ def structural_violations(record: dict) -> set[str]:
             snapshot_name = decision.get("snapshot_interest_name")
             if snapshot_name not in snapshot_exact:
                 reasons.add("unknown_snapshot_name")
-            merge_names_by_target[normalize_name(snapshot_name)].add(name)
-            if normalize_name(delta_name) == normalize_name(snapshot_name) != name:
-                reasons.add("same_name_merge_renamed")
+            norm_snapshot = normalize_name(snapshot_name)
+            merge_names_by_target[norm_snapshot].add(name)
+            if norm_snapshot:
+                merges_by_target[norm_snapshot].append((normalize_name(delta_name), name))
         else:
             if name in set(snapshot_normalized):
                 reasons.add("add_name_matches_snapshot")
@@ -146,6 +149,16 @@ def structural_violations(record: dict) -> set[str]:
         reasons.add("delta_not_covered")
     if any(count > 1 for count in decided.values()):
         reasons.add("delta_decided_twice")
+
+    # Single merge into a same-name snapshot must keep that name; multiple merges into one snapshot may use a shared
+    # global name, but must all agree on the same merged_interest_name.
+    for norm_snapshot, entries in merges_by_target.items():
+        if len(entries) == 1:
+            norm_delta, name = entries[0]
+            if norm_delta == norm_snapshot != name:
+                reasons.add("same_name_merge_renamed")
+        elif len(merge_names_by_target[norm_snapshot]) > 1:
+            reasons.add("conflicting_merged_names")
 
     # One resulting interest per distinct merged name plus one per add; untouched snapshot interests stay as-is.
     results = [name for names in merge_names_by_target.values() for name in names] + added_names
