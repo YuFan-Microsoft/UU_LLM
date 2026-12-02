@@ -1,0 +1,47 @@
+"""verl entry point of the Layer-2 reward: reward.custom_reward_function.path=<this file>, name=compute_score.
+
+verl calls compute_score once per answer in the reward loop workers (Ray actors, CPU only).
+The reward itself is l2_reward.L2Reward; this file forwards what verl passes:
+    solution_str              the decoded answer
+    ground_truth              optional ground truth (reserved for future continuous L2 rewards)
+    extra_info["content"]     the Layer-2 user message (needed by the 3-rule gate)
+"""
+
+from pathlib import Path
+import sys
+import threading
+
+GRPO_DIR = Path(__file__).resolve().parents[2]
+if str(GRPO_DIR) not in sys.path:
+    sys.path.insert(0, str(GRPO_DIR))
+
+from l2.rl_trainer.l2_reward import DIAGNOSTIC_SIGNALS, L2Reward  # noqa: E402
+
+_lock = threading.Lock()
+_state: dict = {"reward_fn": None}
+
+
+def reward_fn() -> L2Reward:
+    if _state["reward_fn"] is None:
+        _state["reward_fn"] = L2Reward()
+    return _state["reward_fn"]
+
+
+def compute_score(
+    data_source,
+    solution_str: str,
+    ground_truth=None,
+    extra_info: dict | None = None,
+    **kwargs,
+) -> dict:
+    """Return {"score": reward, ...} with all scalar metrics logged by verl / W&B."""
+    info = extra_info or {}
+    with _lock:
+        scorer = reward_fn()
+        result = scorer(info["content"], solution_str, finish_reason=None, extra_info=info)
+    return {
+        "score": float(result["reward"]),
+        "json_valid": float(result["json_valid"]),
+        "rule_pass": float(result["rule_pass"]),
+        **{name: float(result[name]) for name in DIAGNOSTIC_SIGNALS},
+    }

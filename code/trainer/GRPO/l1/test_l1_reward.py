@@ -761,7 +761,7 @@ class PoolPreparationTest(unittest.TestCase):
                    "DATA_DIR": str(data), "OUTPUT_DIR": str(root / "output"), "LOGGER": "['console']",
                    "TRAIN_BATCH_SIZE": "64", "MAX_PROMPT_LENGTH": "17408", "MAX_RESPONSE_LENGTH": "8192",
                    "SFT_REPLAY": "1", "SFT_MAX_SEQ_LENGTH": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-            launcher = Path(prepare_data.__file__).resolve().parents[1] / "run_l1_grpo.sh"
+            launcher = Path(prepare_data.__file__).resolve().parent / "run_l1_grpo.sh"
             return subprocess.run(["bash", str(launcher)], env=env, capture_output=True, text=True, timeout=30)
 
     def test_launcher_rejects_old_cache_before_other_preparation(self):
@@ -1023,7 +1023,7 @@ class EmbeddingClientTest(unittest.TestCase):
 
 class CaseStudyTest(unittest.TestCase):
     def test_score_requires_generation_checkpoint(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         argv = ["layer1_sampling.py", "score", "--output_dir", "synthetic"]
         with patch.object(sys, "argv", argv), patch.object(sys, "stderr"):
@@ -1034,7 +1034,7 @@ class CaseStudyTest(unittest.TestCase):
             self.assertEqual(layer1_sampling.parse_args().checkpoint, "generation-checkpoint")
 
     def test_score_reports_both_sides(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1070,7 +1070,7 @@ class CaseStudyTest(unittest.TestCase):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         extra = {"index": 0, "user_id": "u0", "content": content(["P0", "P1"]), "prompt_tokens": 2,
                  "signals_dropped": 0, "future": [{"date": "2026-10-10", "source": "Bing", "action": "F0"}],
@@ -1092,7 +1092,7 @@ class CaseStudyTest(unittest.TestCase):
             layer1_sampling.action_freqs({**row, "future": [{"action": "F0"}]})
 
     def test_trend_reads_old_and_new_dumps(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         base = {"input": "synthetic prompt", "output": "synthetic answer", "score": 0.5,
                 "json_valid": 1, "rule_pass": 1, "n_interests": 1,
@@ -1120,7 +1120,7 @@ class Layer1InferenceTest(unittest.TestCase):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        from case_study import layer1_inference
+        from l1.case_study import layer1_inference
 
         def behaviors(actions, date):
             return [{"date": date, "source": "Bing", "action": action, "detailed_source": ""} for action in actions]
@@ -1142,7 +1142,7 @@ class Layer1InferenceTest(unittest.TestCase):
             self.assertEqual([behavior["action"] for behavior in prompt["future"]], [f"F{index}"])
 
     def test_report_checks_rules_without_embeddings(self):
-        from case_study import layer1_inference
+        from l1.case_study import layer1_inference
 
         with TemporaryDirectory() as directory:
             root = Path(directory)

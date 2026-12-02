@@ -1,11 +1,11 @@
 #!/bin/bash
 # ============================================================================
-# Watchdog of a Layer-1 GRPO run (run_l1_grpo.sh). Every WATCHDOG_INTERVAL (60) seconds:
+# Watchdog of a Layer-1 GRPO run (l1/run_l1_grpo.sh). Every WATCHDOG_INTERVAL (60) seconds:
 #   - EMBEDDING_NODE set: when an embedding server there (one per GPU of EMBEDDING_GPUS) does not answer /health,
-#     restart it (serve_embedding.sh, which reuses the ones that answer);
-#   - when neither run_l1_grpo.sh nor verl.trainer.main_ppo has been running for 2 checks in a row, or neither its
+#     restart it (l1/serve_embedding.sh, which reuses the ones that answer);
+#   - when neither l1/run_l1_grpo.sh nor verl.trainer.main_ppo has been running for 2 checks in a row, or neither its
 #     train.log nor launch.log changed for WATCHDOG_STALE_MINUTES (40; a hung run, stopped first): `ray stop
-#     --force` (crashed Ray workers can still hold GPUs), then launch run_l1_grpo.sh again with the same environment and
+#     --force` (crashed Ray workers can still hold GPUs), then launch l1/run_l1_grpo.sh again with the same environment and
 #     arguments; it resumes from the run's latest checkpoint (trainer.resume_mode=auto) into the same W&B run
 #     (WANDB_RUN_ID, picked once here unless given, with WANDB_RESUME=allow). A run that is not running when the
 #     watchdog starts is launched the same way;
@@ -13,7 +13,7 @@
 # It gives up after WATCHDOG_MAX_RESTARTS (20) launches. One watchdog per GRPO directory: a second one exits (a lock
 # on outputs/watchdog.lock, not a process-name match, which would also match the shell that runs the check).
 #
-# Usage: the environment and arguments of run_l1_grpo.sh, e.g.
+# Usage: the environment and arguments of l1/run_l1_grpo.sh, e.g.
 #   EMBEDDING_NODE=node-1 TEST_FREQ=50 SAVE_FREQ=50 setsid nohup bash watchdog.sh > /dev/null 2>&1 < /dev/null &
 #   EMBEDDING_NODE=node-4 EMBEDDING_GPUS=0,1,2,3,4,5,6,7 ... bash watchdog.sh ...   # 8 servers on node-4
 #   tail -f outputs/watchdog.log          # launches append to outputs/<EXPERIMENT_NAME>/launch.log
@@ -30,8 +30,8 @@ if ! flock -n 9; then
   exit 1
 fi
 
-RUN_SCRIPT=run_l1_grpo.sh
-# The run's output directory, as run_l1_grpo.sh names it.
+RUN_SCRIPT=l1/run_l1_grpo.sh
+# The run's output directory, as l1/run_l1_grpo.sh names it.
 CHECKPOINT=${CHECKPOINT:-/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT}
 REPLAY_SUFFIX=""
 [ "${SFT_REPLAY:-1}" = 0 ] || REPLAY_SUFFIX="_replay"
@@ -84,7 +84,7 @@ while true; do
     done
     if [ -n "$DOWN" ]; then
       log "embedding server(s) on $EMBEDDING_NODE down (port(s)$DOWN); restarting them"
-      bash "$HERE/serve_embedding.sh" "$EMBEDDING_NODE" >> "$LOG" 2>&1 || log "embedding server restart failed"
+      bash "$HERE/l1/serve_embedding.sh" "$EMBEDDING_NODE" >> "$LOG" 2>&1 || log "embedding server restart failed"
     fi
   fi
   if running && stale; then

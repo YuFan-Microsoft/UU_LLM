@@ -4,7 +4,7 @@
 Input: JSONL, one {"idx": i, "action": "...", ...} per line, idx = 0, 1, 2, ... in line order (checked).
 Output: a float tensor [n, dim] on the CPU, saved with torch.save (torch.load(path) gives it back).
 
-The embeddings are the Layer-1 reward's document embeddings (l1/l1_reward.py Embedder): the action as is (documents
+The embeddings are the Layer-1 reward's document embeddings (l1_reward.py Embedder): the action as is (documents
 take no instruction), at most --max_length tokens including the EOS the tokenizer appends, last-token pooling,
 L2-normalized. One process per GPU loads the model; rows are dealt round-robin (row r to GPU r % G) so every GPU
 gets a similar length mix, each sorts its rows by length to limit padding, and the results go back in idx order.

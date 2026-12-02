@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer-1 sampling: roll out a group of answers per prompt with a checkpoint on a fixed subset of
-RL_User_Profile_Layer1_V1, to see how they vary; score every answer with the GRPO reward (../l1/l1_reward.py) and
+RL_User_Profile_Layer1_V1, to see how they vary; score every answer with the GRPO reward (../l1_reward.py) and
 read them in a report.
 
 Steps (see README.md); the rollouts are generated once and can be re-scored as the reward changes:
@@ -28,9 +28,9 @@ import time
 import traceback
 
 HERE = Path(__file__).resolve().parent
-UU_LLM = HERE.parents[3]
+UU_LLM = HERE.parents[4]
 sys.path.insert(0, str(UU_LLM / "code" / "inference"))
-sys.path.insert(0, str(HERE.parent / "l1"))
+sys.path.insert(0, str(HERE.parent))
 
 import layer1  # noqa: E402
 from l1_reward import (DEFAULT_EMBEDDING_MODEL, REWARD_SIGNALS, SIGNALS, UNWEIGHTED_SIGNALS, L1Reward,  # noqa: E402
