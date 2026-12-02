@@ -428,6 +428,34 @@ class DualPoolRewardTest(unittest.TestCase):
                                                 "pools.parquet", tokenizer=self.scorer.tokenizer)
         self.assertTrue(all(invalid[name] is None for name in (*reward.STRUCTURE_SIGNALS, reward.NAME_SIGNAL)))
 
+    def test_interleaved_validation_language_pools_keep_embedding_cache(self):
+        pools_by_id = {
+            "val-en": {"past_actions": ["P0"], "future_actions": ["F0", "G0"]},
+            "val-ja": {"past_actions": ["P1"], "future_actions": ["F1", "G1"]},
+            "train-000000": {"past_actions": ["P2"], "future_actions": ["F2", "G2"]},
+        }
+        state = {"reward_fn": self.scorer, "batch_id": None}
+        with patch.object(verl_reward, "_state", state), \
+                patch.object(verl_reward, "load_pools", side_effect=lambda _, bid: pools_by_id[bid]) as loader:
+            before_clears = self.embedder.clear_count
+            # Interleaved val-en -> val-ja -> val-en must clear only once (entering val) and load each pool once.
+            for bid, past_a, fut_a in (("val-en", "P0", "F0"), ("val-ja", "P1", "F1"), ("val-en", "P0", "F0")):
+                verl_reward.compute_score("user_profile_l1", answer(1), [fut_a],
+                                          {"batch_id": bid, "content": content([past_a]),
+                                           "past_freq": [1], "future_freq": [1]},
+                                          "pools.parquet", tokenizer=self.scorer.tokenizer)
+            self.assertEqual(loader.call_count, 2)
+            self.assertEqual(self.embedder.clear_count, before_clears + 1)
+            self.assertEqual(self.embedder.computed.count((False, "P0")), 1)
+            self.assertEqual(self.embedder.computed.count((False, "P1")), 1)
+            # Switching back to a training batch clears the validation cache and drops val_pools.
+            verl_reward.compute_score("user_profile_l1", answer(1), ["F2"],
+                                      {"batch_id": "train-000000", "content": content(["P2"]),
+                                       "past_freq": [1], "future_freq": [1]},
+                                      "pools.parquet", tokenizer=self.scorer.tokenizer)
+            self.assertEqual(self.embedder.clear_count, before_clears + 2)
+            self.assertEqual(state["val_pools"], {})
+
     def test_structure_signals_average_within_the_answer(self):
         self.scorer.tokenizer = fake_tokenizer({"I0": 2, "I1": 4, "a": 1, "b": 2, "c": 3})
         output = {"interests": [
@@ -541,6 +569,9 @@ class TokenLimitRewardTest(unittest.TestCase):
             "Fitness + Nutrition": ["interest_name_joins_concepts"],
             "Food AND Drink": ["interest_name_joins_concepts"],
             "Movies/TV": ["interest_name_joins_concepts"],
+            "TV/Movies": ["interest_name_joins_concepts"],
+            "AI / ML": ["interest_name_joins_concepts"],
+            "AI/ML/DL": ["interest_name_joins_concepts"],
             "Movies, TV": ["interest_name_joins_concepts"],
             "Movies，TV": ["interest_name_joins_concepts"],
             "Movies&TV": ["interest_name_joins_concepts"],
@@ -549,6 +580,8 @@ class TokenLimitRewardTest(unittest.TestCase):
             "Inteligencia artificial": ["interest_name_not_title_case"],
             "学术出版": ["interest_name_not_title_case"],
             "R&B": [], "M&A": [], "D&D": [], "AT&T": [], "C++": [], "Disney+": [], "iPhone": [], "K-pop": [],
+            "UI/UX Design": [], "AI/ML Engineering": [], "CI/CD Pipelines": [], "B2B/B2C Sales": [], "A/B Testing": [],
+            "TCP/IP Networking": [],
             "3D Printing": [],
             "History of Art": [], "Cooking with Kids": [], "Crafts": [],
         }

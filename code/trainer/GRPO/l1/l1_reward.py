@@ -81,11 +81,12 @@ from utils import parse_json_object  # noqa: E402
 # the language rule's anchor): English interests keep the tight limit, any other (or mixed / untagged) a looser one.
 MAX_LABEL_TOKENS_EN = 6
 MAX_LABEL_TOKENS_OTHER = 10
-# English interest names (E1): a standalone word joining two concepts ("Movies and Television", "Fitness + Diet"), and
-# a separator joining them: a slash or comma (also full-width), or an & that is not inside an acronym ("Pets & Animals",
-# "Movies&TV"; R&B, M&A, AT&T pass).
+# English interest names (E1): a standalone word joining two concepts ("Movies and Television", "Fitness + Diet"), a
+# comma or full-width separator, an & not between two capitals (R&B, M&A, D&D, AT&T pass), or a slash outside an
+# all-caps/digit acronym (UI/UX, AI/ML, CI/CD, B2B/B2C pass; Movies/TV, TV/Movies fail).
 CONCEPT_JOINERS = frozenset({"and", "+"})
-CONCEPT_SEPARATORS = re.compile(r"[/,／，、]|(?<![A-Z])&|&(?![A-Z])")
+CONCEPT_SEPARATORS = re.compile(r"[,／，、]|(?<![A-Z])&|&(?![A-Z])")
+ACRONYM_SLASH = re.compile(r"^[A-Z0-9]+/[A-Z0-9]+$")
 # English interest names (E2, Title Case): words that may stay lowercase after the first.
 MINOR_WORDS = frozenset({"a", "an", "the", "and", "or", "nor", "but", "of", "in", "on", "at", "to", "for", "with", "by",
                          "from", "vs", "via", "as", "per", "into", "over"})
@@ -138,10 +139,17 @@ def is_english(interest: dict, action_by_idx: dict[int, str]) -> bool:
 
 
 def joins_concepts(name: str) -> bool:
-    """E1: the name joins concepts with a standalone "and" or "+" word, a slash or comma, or an & that is not between
-    two capitals (R&B, M&A, D&D, AT&T are acronyms and pass)."""
-    return (CONCEPT_SEPARATORS.search(name) is not None
-            or any(word.casefold() in CONCEPT_JOINERS for word in name.split()))
+    """E1: the name joins concepts with a standalone "and" or "+" word, a comma or full-width separator, an & not
+    between two capitals (R&B, M&A, D&D, AT&T pass), or a slash outside an all-caps/digit acronym (UI/UX, AI/ML,
+    CI/CD, B2B/B2C, A/B pass; Movies/TV, TV/Movies fail)."""
+    if CONCEPT_SEPARATORS.search(name) is not None:
+        return True
+    for word in name.split():
+        if word.casefold() in CONCEPT_JOINERS:
+            return True
+        if "/" in word and not ACRONYM_SLASH.fullmatch(word):
+            return True
+    return False
 
 
 def is_title_case(name: str) -> bool:
@@ -413,10 +421,12 @@ class L1Reward:
         self.embedder = embedder
         self.set_pools([], [])
 
-    def set_pools(self, past_actions: list[str], future_actions: list[str]) -> None:
+    def set_pools(self, past_actions: list[str], future_actions: list[str], *, clear_cache: bool = True) -> None:
         """This batch's visible actions, embedded once for every answer's past_assignment (never ranked across users),
-        and its next-week candidate pool. Clear the cache once; action embeddings are shared."""
-        self.embedder.clear()
+        and its next-week candidate pool. Action embeddings are shared; clear_cache=False preserves cached embeddings
+        across interleaved validation language pools."""
+        if clear_cache:
+            self.embedder.clear()
         self.past_pool = list(dict.fromkeys(past_actions))
         self.future_pool = list(dict.fromkeys(future_actions))
         self.past_index = {action: column for column, action in enumerate(self.past_pool)}
