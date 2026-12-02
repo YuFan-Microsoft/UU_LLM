@@ -332,6 +332,7 @@ def check_layer2(payload, output):
 
     decision_count_by_delta = Counter()
     merged_names_by_snapshot = defaultdict(set)  # normalized snapshot name -> normalized merged names
+    merges_by_snapshot = defaultdict(list)       # normalized snapshot name -> [(normalized delta, normalized merged)]
     added_names = []                             # normalized names of added interests
     for decision in decisions:
         action = decision.get("action") if isinstance(decision, dict) else None
@@ -354,9 +355,10 @@ def check_layer2(payload, output):
             snapshot_name = decision.get("snapshot_interest_name")
             if snapshot_name not in snapshot_names:
                 violations.add("unknown_snapshot_name")
-            merged_names_by_snapshot[normalize_name(snapshot_name)].add(result_name)
-            if normalize_name(delta_name) == normalize_name(snapshot_name) != result_name:
-                violations.add("same_name_merge_renamed")
+            norm_snapshot = normalize_name(snapshot_name)
+            merged_names_by_snapshot[norm_snapshot].add(result_name)
+            if norm_snapshot:
+                merges_by_snapshot[norm_snapshot].append((normalize_name(delta_name), result_name))
             # A merge is written in the language both merged sides share (unchecked when they differ).
             check_language(stats, [decision.get("merged_actual_activity")],
                            [lookup(activity["delta"], delta_name), lookup(activity["snapshot"], snapshot_name)])
@@ -374,6 +376,16 @@ def check_layer2(payload, output):
         violations.add("delta_not_covered")
     if any(count > 1 for count in decision_count_by_delta.values()):
         violations.add("delta_decided_twice")
+
+    # Single merge into a same-name snapshot must keep that name; multiple merges into one snapshot may use a shared
+    # global name, but must all agree on the same merged_interest_name.
+    for norm_snapshot, entries in merges_by_snapshot.items():
+        if len(entries) == 1:
+            norm_delta, result_name = entries[0]
+            if norm_delta == norm_snapshot != result_name:
+                violations.add("same_name_merge_renamed")
+        elif len(merged_names_by_snapshot[norm_snapshot]) > 1:
+            violations.add("conflicting_merged_names")
 
     # The resulting profile must not contain duplicate names.
     result_names = [name for names in merged_names_by_snapshot.values() for name in names] + added_names
