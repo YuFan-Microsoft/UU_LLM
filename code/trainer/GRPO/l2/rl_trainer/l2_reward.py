@@ -15,8 +15,11 @@ from this gate.
 
 Continuous score hook:
   Once an answer passes the 0/1 gate, L2Reward.score_content(payload, output, extra_info) computes the reward in [0, 1]
-  plus any optional diagnostic metrics. By default (gate-only mode), it returns (1.0, {}); override or replace
-  score_content when adding GT-alignment or embedding-based rewards.
+  plus any optional diagnostic metrics.
+  - When extra_info["ref_decisions"] is present and non-empty (Stage-1 SFT reference labels), score_content returns the
+    per-delta exact decision match rate: an "add" matches "add", and a "merge" matches "merge" into the same normalized
+    snapshot_interest_name (merged_interest_name / actual_activity wording stay free under the 3-rule gate).
+  - When ref_decisions is absent or empty (gate-only mode), it falls back to returning (1.0, {}).
 """
 
 from collections import Counter, defaultdict
@@ -42,6 +45,13 @@ DIAGNOSTIC_SIGNALS = (
     "n_multi_merge_groups",
     "has_conflicting_names",
     "has_overlap_on_add",
+)
+# Reference-decision match diagnostics; None when gate fails or no ref_decisions are provided.
+REF_MATCH_SIGNALS = (
+    "decision_match_rate",
+    "action_match_rate",
+    "merge_match_rate",
+    "add_match_rate",
 )
 
 
@@ -205,6 +215,74 @@ def decision_diagnostics(payload: dict, output: dict | None, violations: list[st
     }
 
 
+def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dict[str, float | None]]:
+    """Per-delta decision match rate against reference (action, snapshot_interest_name) labels.
+
+    Each ref item has {"delta_interest_name", "action", "snapshot_interest_name"} where snapshot_interest_name is ""
+    for "add". Matches "add" <-> "add", and "merge" <-> "merge" into the same normalized snapshot_interest_name.
+    """
+    pred_exact: dict[str, tuple[str, str]] = {}
+    pred_norm: dict[str, tuple[str, str]] = {}
+    for decision in output.get("decisions", []):
+        if not isinstance(decision, dict):
+            continue
+        delta_name = decision.get("delta_interest_name")
+        action = decision.get("action")
+        if not isinstance(delta_name, str) or not isinstance(action, str):
+            continue
+        norm_snap = (
+            user_profile_rules.normalize_name(decision.get("snapshot_interest_name"))
+            if action == "merge"
+            else ""
+        )
+        entry = (action, norm_snap)
+        pred_exact[delta_name] = entry
+        pred_norm[user_profile_rules.normalize_name(delta_name)] = entry
+
+    n_total = n_exact = n_action = 0
+    n_ref_merge = n_merge_ok = 0
+    n_ref_add = n_add_ok = 0
+    for ref in ref_decisions:
+        if not isinstance(ref, dict):
+            continue
+        ref_delta = ref.get("delta_interest_name")
+        ref_action = ref.get("action")
+        if not isinstance(ref_delta, str) or ref_action not in ("merge", "add"):
+            continue
+        ref_snap = (
+            user_profile_rules.normalize_name(ref.get("snapshot_interest_name"))
+            if ref_action == "merge"
+            else ""
+        )
+        pred = pred_exact.get(ref_delta) or pred_norm.get(user_profile_rules.normalize_name(ref_delta))
+        n_total += 1
+        action_ok = pred is not None and pred[0] == ref_action
+        exact_ok = action_ok and (ref_action == "add" or pred[1] == ref_snap)
+        if action_ok:
+            n_action += 1
+        if exact_ok:
+            n_exact += 1
+        if ref_action == "merge":
+            n_ref_merge += 1
+            if exact_ok:
+                n_merge_ok += 1
+        else:
+            n_ref_add += 1
+            if exact_ok:
+                n_add_ok += 1
+
+    if n_total == 0:
+        return 1.0, {name: None for name in REF_MATCH_SIGNALS}
+
+    decision_match_rate = float(n_exact / n_total)
+    return decision_match_rate, {
+        "decision_match_rate": decision_match_rate,
+        "action_match_rate": float(n_action / n_total),
+        "merge_match_rate": float(n_merge_ok / n_ref_merge) if n_ref_merge else None,
+        "add_match_rate": float(n_add_ok / n_ref_add) if n_ref_add else None,
+    }
+
+
 class L2Reward:
     """Layer-2 GRPO reward: 3-rule 0/1 gate + pluggable score_content hook."""
 
@@ -213,13 +291,16 @@ class L2Reward:
         payload: dict,
         output: dict,
         extra_info: dict[str, Any] | None = None,
-    ) -> tuple[float, dict[str, float]]:
+    ) -> tuple[float, dict[str, float | None]]:
         """Continuous score in [0, 1] for an answer that passed the 0/1 gate.
 
-        Default (gate-only): returns (1.0, {}). Override this method when plugging in GT-alignment or
-        embedding-based merge/naming rewards.
+        Uses per-delta match rate against extra_info["ref_decisions"] when provided; otherwise returns (1.0, {}).
         """
-        return 1.0, {}
+        raw_ref = (extra_info or {}).get("ref_decisions")
+        ref_decisions = list(raw_ref) if raw_ref is not None else []
+        if not ref_decisions:
+            return 1.0, {}
+        return score_ref_match(output, ref_decisions)
 
     def __call__(
         self,
@@ -231,9 +312,10 @@ class L2Reward:
         payload = input_payload(content)
         rules, output = check_gate(payload, text, finish_reason)
         diagnostics = decision_diagnostics(payload, output, rules["violations"])
-        extra_metrics: dict[str, float] = {}
+        extra_metrics: dict[str, float | None] = {name: None for name in REF_MATCH_SIGNALS}
         if rules["rule_pass"] and output is not None:
-            reward, extra_metrics = self.score_content(payload, output, extra_info)
+            reward, scored_metrics = self.score_content(payload, output, extra_info)
+            extra_metrics.update(scored_metrics)
         else:
             reward = INVALID_REWARD
         return {

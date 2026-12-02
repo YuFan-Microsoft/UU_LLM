@@ -12,7 +12,7 @@ for _path in (str(UU_LLM / "code" / "inference"), str(GRPO_DIR)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from l2.rl_trainer import l2_reward, prepare_data, verl_reward  # noqa: E402
+from l2.rl_trainer import generate_ref_labels, l2_reward, prepare_data, verl_reward  # noqa: E402
 import layer2  # noqa: E402
 
 
@@ -232,17 +232,138 @@ class TestL2GateRules(unittest.TestCase):
             [{"interest_name": "Music", "topics": ["Rock", "Jazz"]}],
             [{"interest_name": "Concerts", "topics": ["Rock"]}],
         )
+        ans = json.dumps({"decisions": [add_dec("Concerts")]})
+        full = self.scorer(prompt, ans)
+        self.assertEqual(full["has_overlap_on_add"], 1.0)
+        self.assertEqual(full["n_add"], 1.0)
+        self.assertEqual(full["n_merge"], 0.0)
+        self.assertIsNone(full["decision_match_rate"])
+
         res = verl_reward.compute_score(
             "user_profile_l2",
-            json.dumps({"decisions": [add_dec("Concerts")]}),
+            ans,
             ground_truth=[],
             extra_info={"content": prompt},
         )
+        self.assertEqual(set(res), {"score", "rule_pass", "merge_ratio", "merge_match_rate", "add_match_rate"})
         self.assertEqual(res["score"], 1.0)
         self.assertEqual(res["rule_pass"], 1.0)
-        self.assertEqual(res["has_overlap_on_add"], 1.0)
-        self.assertEqual(res["n_add"], 1.0)
-        self.assertEqual(res["n_merge"], 0.0)
+        self.assertEqual(res["merge_ratio"], 0.0)
+        self.assertIsNone(res["merge_match_rate"])
+        self.assertIsNone(res["add_match_rate"])
+
+    def test_ref_decision_match_reward(self):
+        prompt = make_prompt(
+            [{"interest_name": "Music"}, {"interest_name": "Movies"}],
+            [{"interest_name": "Rock"}, {"interest_name": "Film News"}, {"interest_name": "Travel"}],
+        )
+        ref_decisions = [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            {"delta_interest_name": "Film News", "action": "merge", "snapshot_interest_name": "Movies"},
+            {"delta_interest_name": "Travel", "action": "add", "snapshot_interest_name": ""},
+        ]
+        extra = {"content": prompt, "ref_decisions": ref_decisions}
+
+        # Exact match on (action, snapshot) even with custom merged_interest_name wording -> 1.0
+        full = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [
+                merge_dec("Rock", "Music", "Rock Music"),
+                merge_dec("Film News", "Movies", "Cinema & Film"),
+                add_dec("Travel"),
+            ]}),
+            extra_info=extra,
+        )
+        self.assertEqual(full["score"], 1.0)
+        self.assertEqual(full["merge_match_rate"], 1.0)
+        self.assertEqual(full["add_match_rate"], 1.0)
+
+        # All-add collapse only matches the 1 ref add -> 1/3
+        collapsed = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [add_dec("Rock"), add_dec("Film News"), add_dec("Travel")]}),
+            extra_info=extra,
+        )
+        self.assertAlmostEqual(collapsed["score"], 1.0 / 3.0)
+        self.assertEqual(collapsed["merge_ratio"], 0.0)
+        self.assertEqual(collapsed["merge_match_rate"], 0.0)
+        self.assertEqual(collapsed["add_match_rate"], 1.0)
+
+        # Merging into the wrong snapshot gets action_match (in L2Reward) but NOT exact match in score
+        wrong_text = json.dumps({"decisions": [
+            merge_dec("Rock", "Movies", "Movies & Rock"),
+            merge_dec("Film News", "Movies", "Movies & Rock"),
+            add_dec("Travel"),
+        ]})
+        wrong_target = verl_reward.compute_score("user_profile_l2", wrong_text, extra_info=extra)
+        self.assertAlmostEqual(wrong_target["score"], 2.0 / 3.0)
+        self.assertEqual(wrong_target["merge_match_rate"], 0.5)
+        self.assertEqual(wrong_target["add_match_rate"], 1.0)
+        self.assertEqual(self.scorer(prompt, wrong_text, extra_info=extra)["action_match_rate"], 1.0)
+
+        # Gate failure -> 0.0 and None ref match metrics
+        broken = verl_reward.compute_score(
+            "user_profile_l2",
+            "not json",
+            extra_info=extra,
+        )
+        self.assertEqual(broken["score"], 0.0)
+        self.assertIsNone(broken["merge_match_rate"])
+        self.assertIsNone(broken["add_match_rate"])
+
+
+class TestGenerateRefLabels(unittest.TestCase):
+    def test_majority_vote_filters_gate_failures_and_breaks_ties_for_merge(self):
+        prompt = make_prompt(
+            [{"interest_name": "Music"}, {"interest_name": "Movies"}],
+            [{"interest_name": "Rock"}, {"interest_name": "Travel"}],
+        )
+        payload = l2_reward.input_payload(prompt)
+        samples = [
+            # Gate-passing sample 1: merge Rock -> Music, add Travel
+            {"text": json.dumps({"decisions": [merge_dec("Rock", "Music", "Music"), add_dec("Travel")]}),
+             "finish_reason": "stop"},
+            # Gate-passing sample 2: add Rock, add Travel (tie on Rock -> should break in favor of merge)
+            {"text": json.dumps({"decisions": [add_dec("Rock"), add_dec("Travel")]}),
+             "finish_reason": "stop"},
+            # Gate-failing sample (truncated) voting add on Rock: must be ignored when gate-passing samples exist
+            {"text": json.dumps({"decisions": [add_dec("Rock"), add_dec("Travel")]}),
+             "finish_reason": "length"},
+        ]
+        refs, stats = generate_ref_labels.aggregate_ref_decisions(payload, samples)
+        self.assertEqual(stats["source"], "gate_pass")
+        self.assertEqual(stats["n_gate_pass"], 2)
+        self.assertEqual(refs, [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            {"delta_interest_name": "Travel", "action": "add", "snapshot_interest_name": ""},
+        ])
+
+    def test_fallback_when_no_gate_pass_and_all_invalid(self):
+        prompt = make_prompt(
+            [{"interest_name": "Music"}],
+            [{"interest_name": "Music"}, {"interest_name": "Travel"}],
+        )
+        payload = l2_reward.input_payload(prompt)
+        # Sample fails gate (same_name_merge_renamed), still JSON-valid -> fallback extracts valid votes
+        samples = [
+            {"text": json.dumps({"decisions": [
+                merge_dec("Music", "Music", "All Music"),
+                add_dec("Travel"),
+            ]}), "finish_reason": "stop"},
+        ]
+        refs, stats = generate_ref_labels.aggregate_ref_decisions(payload, samples)
+        self.assertEqual(stats["source"], "json_valid_fallback")
+        self.assertEqual(refs, [
+            {"delta_interest_name": "Music", "action": "merge", "snapshot_interest_name": "Music"},
+            {"delta_interest_name": "Travel", "action": "add", "snapshot_interest_name": ""},
+        ])
+
+        # Completely invalid samples -> empty ref_decisions
+        empty_refs, empty_stats = generate_ref_labels.aggregate_ref_decisions(
+            payload, [{"text": "broken", "finish_reason": "stop"}]
+        )
+        self.assertEqual(empty_refs, [])
+        self.assertEqual(empty_stats["source"], "none")
 
 
 class TestPrepareData(unittest.TestCase):

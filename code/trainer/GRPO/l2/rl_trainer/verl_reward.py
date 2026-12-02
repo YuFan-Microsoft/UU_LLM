@@ -15,7 +15,7 @@ GRPO_DIR = Path(__file__).resolve().parents[2]
 if str(GRPO_DIR) not in sys.path:
     sys.path.insert(0, str(GRPO_DIR))
 
-from l2.rl_trainer.l2_reward import DIAGNOSTIC_SIGNALS, L2Reward  # noqa: E402
+from l2.rl_trainer.l2_reward import L2Reward  # noqa: E402
 
 _lock = threading.Lock()
 _state: dict = {"reward_fn": None}
@@ -34,14 +34,15 @@ def compute_score(
     extra_info: dict | None = None,
     **kwargs,
 ) -> dict:
-    """Return {"score": reward, ...} with all scalar metrics logged by verl / W&B."""
+    """Return {"score": reward, ...} with only the core scalar metrics logged to W&B."""
     info = extra_info or {}
     with _lock:
         scorer = reward_fn()
         result = scorer(info["content"], solution_str, finish_reason=None, extra_info=info)
     return {
         "score": float(result["reward"]),
-        "json_valid": float(result["json_valid"]),
         "rule_pass": float(result["rule_pass"]),
-        **{name: float(result[name]) for name in DIAGNOSTIC_SIGNALS},
+        "merge_ratio": float(result["merge_ratio"]),
+        "merge_match_rate": None if result["merge_match_rate"] is None else float(result["merge_match_rate"]),
+        "add_match_rate": None if result["add_match_rate"] is None else float(result["add_match_rate"]),
     }

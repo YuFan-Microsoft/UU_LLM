@@ -1,11 +1,12 @@
 #!/bin/bash
-# L2 GRPO (no KL) with optional multi-task SFT replay, modeled after code/trainer/GRPO/l1/run_l1_grpo.sh.
-# Usage: bash run_l2_grpo.sh [Hydra overrides]
-# Defaults: 64 prompts x 16 answers; replay 2 rows/GPU, coefficient 0.1.
+# Stage 2 of L2 GRPO (no KL) with optional multi-task SFT replay, modeled after code/trainer/GRPO/l1/run_l1_grpo.sh.
+# Usage:
+#   Stage 1 (optional, auto-run if missing): CHECKPOINT=/path/to/ckpt bash run_stage1_label.sh
+#   Stage 2 (RL training):                   CHECKPOINT=/path/to/ckpt bash run_l2_grpo.sh [Hydra overrides]
+# Defaults: 64 prompts x 16 answers; replay 2 rows/GPU, coefficient 0.1; USE_REF_LABELS=1 (3-rule gate + per-delta
+# SFT reference decision match rate). Set USE_REF_LABELS=0 for gate-only mode.
 # Limits: context 25600 tokens, response 8192 tokens.
 # SFT_REPLAY=0 disables replay and extra SFT evaluation.
-# Reward (current gate-only mode): 1.0 if the answer passes the 3 Layer-2 gate rules (Format, Coverage, Consistency),
-# else 0.0; plug continuous rewards into l2_reward.L2Reward.score_content later.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,9 +25,16 @@ if [[ "$SFT_REPLAY" != 0 && "$SFT_REPLAY" != 1 ]]; then
   echo "SFT_REPLAY must be 0 or 1" >&2
   exit 1
 fi
+USE_REF_LABELS=${USE_REF_LABELS:-1}
+if [[ "$USE_REF_LABELS" != 0 && "$USE_REF_LABELS" != 1 ]]; then
+  echo "USE_REF_LABELS must be 0 or 1" >&2
+  exit 1
+fi
 REPLAY_SUFFIX=""
 [ "$SFT_REPLAY" = 0 ] || REPLAY_SUFFIX="_replay"
-EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L2_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")$REPLAY_SUFFIX}
+REF_SUFFIX=""
+[ "$USE_REF_LABELS" = 0 ] || REF_SUFFIX="_refmatch"
+EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L2_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")${REF_SUFFIX}${REPLAY_SUFFIX}}
 PROJECT_NAME=${PROJECT_NAME:-MAI_Profile_SLM_V3_RL}
 OUTPUT_DIR=${OUTPUT_DIR:-$GRPO_DIR/outputs/$EXPERIMENT_NAME}
 TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
@@ -48,6 +56,14 @@ if [ "$PPO_MAX_TOKEN_LEN_PER_GPU" -lt $((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH
   exit 1
 fi
 DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1}
+REF_CHECKPOINT=${REF_CHECKPOINT:-$CHECKPOINT}
+REF_N=${REF_N:-5}
+REF_TEMPERATURE=${REF_TEMPERATURE:-0.6}
+REF_TOP_P=${REF_TOP_P:-0.8}
+ENGINE_PRESET=${ENGINE_PRESET:-best}
+LABELED_DATA_DIR=${LABELED_DATA_DIR:-${DATA_DIR}_ref_$(basename "$REF_CHECKPOINT")_n${REF_N}}
+TRAIN_DATA_DIR="$DATA_DIR"
+[ "$USE_REF_LABELS" = 0 ] || TRAIN_DATA_DIR="$LABELED_DATA_DIR"
 LOGGER=${LOGGER:-"['console','wandb']"}
 
 mkdir -p "$OUTPUT_DIR"
@@ -68,15 +84,30 @@ if [[ "$LOGGER" == *wandb* ]] && [ -z "${WANDB_API_KEY:-}" ]; then
   fi
 fi
 
-if [ ! -f "$DATA_DIR/train.parquet" ]; then
-  PREP_EXTRA=()
-  [ -z "${SOURCE_DATA_DIR:-}" ] || PREP_EXTRA+=(--data_dir "$SOURCE_DATA_DIR")
-  [ -z "${LANGUAGE:-}" ] || PREP_EXTRA+=(--language "$LANGUAGE")
-  python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
-    --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
-    --max_prompt_length "$MAX_PROMPT_LENGTH" "${PREP_EXTRA[@]}"
+if [ ! -f "$TRAIN_DATA_DIR/train.parquet" ]; then
+  if [ ! -f "$DATA_DIR/train.parquet" ]; then
+    PREP_EXTRA=()
+    [ -z "${SOURCE_DATA_DIR:-}" ] || PREP_EXTRA+=(--data_dir "$SOURCE_DATA_DIR")
+    [ -z "${LANGUAGE:-}" ] || PREP_EXTRA+=(--language "$LANGUAGE")
+    python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
+      --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
+      --max_prompt_length "$MAX_PROMPT_LENGTH" "${PREP_EXTRA[@]}"
+  fi
+  if [ "$USE_REF_LABELS" = 1 ]; then
+    echo "Stage 1: generating SFT reference merge/add labels -> $LABELED_DATA_DIR"
+    python3 "$HERE/generate_ref_labels.py" \
+      --input_dir "$DATA_DIR" \
+      --output_dir "$LABELED_DATA_DIR" \
+      --checkpoint "$REF_CHECKPOINT" \
+      --n "$REF_N" \
+      --temperature "$REF_TEMPERATURE" \
+      --top_p "$REF_TOP_P" \
+      --max_tokens "$MAX_RESPONSE_LENGTH" \
+      --seed "$SEED" \
+      --engine_preset "$ENGINE_PRESET"
+  fi
 fi
-python3 - "$DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" <<'EOF'
+python3 - "$TRAIN_DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$USE_REF_LABELS" <<'EOF'
 import json, sys
 from l2.rl_trainer.prepare_data import DATASET, FORMAT_VERSION
 
@@ -87,6 +118,11 @@ if meta.get("dataset") != DATASET or meta.get("format_version") != FORMAT_VERSIO
 if meta["batch_size"] != int(sys.argv[2]) or meta["max_prompt_length"] > int(sys.argv[3]):
     sys.exit(f"{sys.argv[1]}: batch_size {meta['batch_size']} / max_prompt_length {meta['max_prompt_length']} do not "
              f"match TRAIN_BATCH_SIZE {sys.argv[2]} / MAX_PROMPT_LENGTH {sys.argv[3]}; use another DATA_DIR")
+if int(sys.argv[4]) == 1:
+    ref = meta.get("ref_labels")
+    train_labeled = ((ref or {}).get("splits") or {}).get("train", {}).get("labeled_rows", 0)
+    if not ref or train_labeled <= 0:
+        sys.exit(f"{sys.argv[1]}: USE_REF_LABELS=1 requires Stage-1 ref_labels metadata; run run_stage1_label.sh first")
 EOF
 
 SFT_ARGS=()
@@ -138,10 +174,12 @@ fi
 ALL_GPUS=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)}
 TRAIN_GPUS=${TRAIN_GPUS:-$ALL_GPUS}
 N_TRAIN_GPUS=$(echo "$TRAIN_GPUS" | tr ',' '\n' | grep -c .)
-echo "L2 GRPO (gate-only reward); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GPUs)"
+REWARD_MODE="gate-only"
+[ "$USE_REF_LABELS" = 0 ] || REWARD_MODE="3-rule gate + SFT ref-decision match ($TRAIN_DATA_DIR)"
+echo "L2 GRPO ($REWARD_MODE); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GPUs)"
 
 # Preflight reward check before starting Ray.
-python3 - "$DATA_DIR" <<'EOF'
+python3 - "$TRAIN_DATA_DIR" <<'EOF'
 import json, sys
 import pyarrow.parquet as pq
 from l2.rl_trainer import l2_reward
@@ -156,14 +194,14 @@ snap_by_norm = {
     for i in extra["prev_snapshot"]
     if norm_name(i["interest_name"])
 }
-decisions = []
+same_name_decisions = []
 for item in extra["delta"]:
     name = item["interest_name"]
     act = item.get("actual_activity") or "activity"
     norm = norm_name(name)
     if norm and norm in snap_by_norm:
         snap_name = snap_by_norm[norm]
-        decisions.append({
+        same_name_decisions.append({
             "action": "merge",
             "delta_interest_name": name,
             "snapshot_interest_name": snap_name,
@@ -171,9 +209,43 @@ for item in extra["delta"]:
             "merged_actual_activity": act,
         })
     else:
-        decisions.append({"action": "add", "delta_interest_name": name, "actual_activity": act})
-valid_answer = json.dumps({"decisions": decisions}, ensure_ascii=False)
-for label, text in (("invalid", "not json"), ("valid", valid_answer)):
+        same_name_decisions.append({"action": "add", "delta_interest_name": name, "actual_activity": act})
+
+cases = [
+    ("invalid", "not json"),
+    ("same_name_only", json.dumps({"decisions": same_name_decisions}, ensure_ascii=False)),
+]
+ref_decisions = list(extra.get("ref_decisions") or [])
+if ref_decisions:
+    ref_by_delta = {r["delta_interest_name"]: r for r in ref_decisions}
+    ref_out = []
+    for item in extra["delta"]:
+        name = item["interest_name"]
+        act = item.get("actual_activity") or "activity"
+        ref = ref_by_delta.get(name)
+        if ref and ref["action"] == "merge":
+            snap_name = ref["snapshot_interest_name"]
+            ref_out.append({
+                "action": "merge",
+                "delta_interest_name": name,
+                "snapshot_interest_name": snap_name,
+                "merged_interest_name": snap_name,
+                "merged_actual_activity": act,
+            })
+        elif ref is None and norm and norm in snap_by_norm:
+            snap_name = snap_by_norm[norm]
+            ref_out.append({
+                "action": "merge",
+                "delta_interest_name": name,
+                "snapshot_interest_name": snap_name,
+                "merged_interest_name": snap_name,
+                "merged_actual_activity": act,
+            })
+        else:
+            ref_out.append({"action": "add", "delta_interest_name": name, "actual_activity": act})
+    cases.append(("ref_match", json.dumps({"decisions": ref_out}, ensure_ascii=False)))
+
+for label, text in cases:
     result = compute_score(row["data_source"], text, row["reward_model"]["ground_truth"], extra)
     print(f"Preflight reward ({label}): {result}", flush=True)
 EOF
@@ -186,14 +258,18 @@ if [[ "$LOGGER" == *wandb* ]]; then
   WANDB_ARGS=("+trainer.wandb_run_id=$WANDB_RUN_ID")
 fi
 
-L2_METRICS="['reward','json_valid','rule_pass','n_snapshot','n_delta','n_merge','n_add','merge_ratio','n_after','n_multi_merge_groups','has_conflicting_names','has_overlap_on_add']"
+if [ "$USE_REF_LABELS" = 1 ]; then
+  L2_METRICS="['reward','rule_pass','merge_ratio','merge_match_rate','add_match_rate']"
+else
+  L2_METRICS="['reward','rule_pass','merge_ratio']"
+fi
 
 CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
     algorithm.norm_adv_by_std_in_grpo=True \
     algorithm.use_kl_in_reward=False \
-    data.train_files="$DATA_DIR/train.parquet" \
-    data.val_files="$DATA_DIR/val.parquet" \
+    data.train_files="$TRAIN_DATA_DIR/train.parquet" \
+    data.val_files="$TRAIN_DATA_DIR/val.parquet" \
     data.train_batch_size="$TRAIN_BATCH_SIZE" \
     data.max_prompt_length="$MAX_PROMPT_LENGTH" \
     data.max_response_length="$MAX_RESPONSE_LENGTH" \
