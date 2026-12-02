@@ -254,7 +254,10 @@ def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dic
             if ref_action == "merge"
             else ""
         )
-        pred = pred_exact.get(ref_delta) or pred_norm.get(user_profile_rules.normalize_name(ref_delta))
+        pred = pred_exact.get(ref_delta)
+        if pred is None:
+            norm_ref_delta = user_profile_rules.normalize_name(ref_delta)
+            pred = pred_norm.get(norm_ref_delta) if norm_ref_delta else None
         n_total += 1
         action_ok = pred is not None and pred[0] == ref_action
         exact_ok = action_ok and (ref_action == "add" or pred[1] == ref_snap)

@@ -84,6 +84,10 @@ if [[ "$LOGGER" == *wandb* ]] && [ -z "${WANDB_API_KEY:-}" ]; then
   fi
 fi
 
+ALL_GPUS=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)}
+TRAIN_GPUS=${TRAIN_GPUS:-$ALL_GPUS}
+N_TRAIN_GPUS=$(echo "$TRAIN_GPUS" | tr ',' '\n' | grep -c .)
+
 if [ ! -f "$TRAIN_DATA_DIR/train.parquet" ]; then
   if [ ! -f "$DATA_DIR/train.parquet" ]; then
     PREP_EXTRA=()
@@ -94,8 +98,8 @@ if [ ! -f "$TRAIN_DATA_DIR/train.parquet" ]; then
       --max_prompt_length "$MAX_PROMPT_LENGTH" "${PREP_EXTRA[@]}"
   fi
   if [ "$USE_REF_LABELS" = 1 ]; then
-    echo "Stage 1: generating SFT reference merge/add labels -> $LABELED_DATA_DIR"
-    python3 "$HERE/generate_ref_labels.py" \
+    echo "Stage 1: generating SFT reference merge/add labels on GPUs $TRAIN_GPUS -> $LABELED_DATA_DIR"
+    CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 "$HERE/generate_ref_labels.py" \
       --input_dir "$DATA_DIR" \
       --output_dir "$LABELED_DATA_DIR" \
       --checkpoint "$REF_CHECKPOINT" \
@@ -171,9 +175,6 @@ EOF
   )
 fi
 
-ALL_GPUS=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)}
-TRAIN_GPUS=${TRAIN_GPUS:-$ALL_GPUS}
-N_TRAIN_GPUS=$(echo "$TRAIN_GPUS" | tr ',' '\n' | grep -c .)
 REWARD_MODE="gate-only"
 [ "$USE_REF_LABELS" = 0 ] || REWARD_MODE="3-rule gate + SFT ref-decision match ($TRAIN_DATA_DIR)"
 echo "L2 GRPO ($REWARD_MODE); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GPUs)"
@@ -222,6 +223,7 @@ if ref_decisions:
     for item in extra["delta"]:
         name = item["interest_name"]
         act = item.get("actual_activity") or "activity"
+        norm = norm_name(name)
         ref = ref_by_delta.get(name)
         if ref and ref["action"] == "merge":
             snap_name = ref["snapshot_interest_name"]

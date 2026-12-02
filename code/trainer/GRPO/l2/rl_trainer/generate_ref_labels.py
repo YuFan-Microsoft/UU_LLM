@@ -180,6 +180,7 @@ def _label_engine(
             **run_inference.engine_kwargs(args),
         )
 
+        effective_top_p = 1.0 if args.temperature == 0 else args.top_p
         for split, rows in split_tasks:
             if not rows:
                 continue
@@ -204,7 +205,7 @@ def _label_engine(
                     n=args.n,
                     max_tokens=item["budget"],
                     temperature=args.temperature,
-                    top_p=args.top_p,
+                    top_p=effective_top_p,
                     seed=args.seed + item["row_idx"],
                 )
                 for item in items
@@ -272,6 +273,11 @@ def summarize_split(rows: list[dict], stats_by_idx: dict[int, dict]) -> dict:
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.temperature == 0:
+        if args.n != 1:
+            raise SystemExit("Greedy decoding (--temperature 0) requires --n 1 in vLLM")
+        args.top_p = 1.0
+
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -418,9 +424,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gpu_memory_utilization", type=float, default=None)
     parser.add_argument("--max_num_seqs", type=int, default=None)
     parser.add_argument("--max_num_batched_tokens", type=int, default=None)
-    parser.add_argument("--enable_prefix_caching", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--enable_chunked_prefill", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--enforce_eager", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--kv_cache_dtype", default=None)
+    parser.add_argument("--mamba_ssm_cache_dtype", default=None)
+    parser.add_argument("--attention_backend", default=None)
+    parser.add_argument("--language_model_only", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--async_scheduling", action=argparse.BooleanOptionalAction, default=None)
     return parser.parse_args()
 
 
