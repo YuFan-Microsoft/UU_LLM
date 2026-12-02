@@ -311,6 +311,17 @@ class TestL2GateRules(unittest.TestCase):
         self.assertIsNone(broken["merge_match_rate"])
         self.assertIsNone(broken["add_match_rate"])
 
+        # gate_only=True ignores ref_decisions (ablation mode)
+        gate_only = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [add_dec("Rock"), add_dec("Film News"), add_dec("Travel")]}),
+            extra_info=extra,
+            gate_only=True,
+        )
+        self.assertEqual(gate_only["score"], 1.0)
+        self.assertIsNone(gate_only["merge_match_rate"])
+        self.assertIsNone(gate_only["add_match_rate"])
+
 
 class TestGenerateRefLabels(unittest.TestCase):
     def test_majority_vote_filters_gate_failures_and_breaks_ties_for_merge(self):
@@ -365,6 +376,30 @@ class TestGenerateRefLabels(unittest.TestCase):
         self.assertEqual(empty_refs, [])
         self.assertEqual(empty_stats["source"], "none")
 
+    def test_merge_shard_summaries(self):
+        s1 = generate_ref_labels.summarize_shard(
+            [[{"delta_interest_name": "A", "action": "merge", "snapshot_interest_name": "B"}]],
+            [{"source": "gate_pass", "n_samples": 5, "n_gate_pass": 4, "n_ref_merge": 1, "n_ref_add": 0,
+              "avg_vote_agreement": 0.8}],
+        )
+        s2 = generate_ref_labels.summarize_shard(
+            [[{"delta_interest_name": "C", "action": "add", "snapshot_interest_name": ""}], []],
+            [
+                {"source": "gate_pass", "n_samples": 5, "n_gate_pass": 5, "n_ref_merge": 0, "n_ref_add": 1,
+                 "avg_vote_agreement": 1.0},
+                {"source": "none", "n_samples": 5, "n_gate_pass": 0, "n_ref_merge": 0, "n_ref_add": 0,
+                 "avg_vote_agreement": 0.0},
+            ],
+        )
+        merged = generate_ref_labels.merge_shard_summaries([s1, s2])
+        self.assertEqual(merged["shards"], 2)
+        self.assertEqual(merged["rows"], 3)
+        self.assertEqual(merged["labeled_rows"], 2)
+        self.assertEqual(merged["unlabeled_rows"], 1)
+        self.assertAlmostEqual(merged["sample_gate_pass_rate"], 9 / 15, places=4)
+        self.assertEqual(merged["ref_merge_ratio"], 0.5)
+        self.assertEqual(merged["avg_vote_agreement"], 0.9)
+
 
 class TestPrepareData(unittest.TestCase):
     def test_build_example_and_language_batches(self):
@@ -380,9 +415,11 @@ class TestPrepareData(unittest.TestCase):
                 "prev_snapshot": [{"interest_name": "Music", "actual_activity": "A", "topics": ["t1"]}],
                 "delta": [{"interest_name": "Sports", "actual_activity": "B", "topics": ["t2"]}],
                 "future_behaviors": [{"date": "2026-07-22", "source": "Bing", "action": "next action"}],
+                "ref_decisions": [{"delta_interest_name": "Sports", "action": "add", "snapshot_interest_name": ""}],
             }
             ex = prepare_data.build_example(row, encode=lambda s: [1] * 100, max_prompt_length=512)
             self.assertIsNotNone(ex)
+            self.assertEqual(ex["extra_info"]["ref_decisions"], row["ref_decisions"])
             rows.append(ex)
 
         # Overlong prompt is dropped

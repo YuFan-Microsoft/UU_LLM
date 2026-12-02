@@ -18,12 +18,13 @@ if str(GRPO_DIR) not in sys.path:
 from l2.rl_trainer.l2_reward import L2Reward  # noqa: E402
 
 _lock = threading.Lock()
-_state: dict = {"reward_fn": None}
+_state: dict = {"reward_fn": None, "gate_only": None}
 
 
-def reward_fn() -> L2Reward:
-    if _state["reward_fn"] is None:
-        _state["reward_fn"] = L2Reward()
+def reward_fn(gate_only: bool = False) -> L2Reward:
+    if _state["reward_fn"] is None or _state["gate_only"] != bool(gate_only):
+        _state["reward_fn"] = L2Reward(gate_only=gate_only)
+        _state["gate_only"] = bool(gate_only)
     return _state["reward_fn"]
 
 
@@ -32,12 +33,13 @@ def compute_score(
     solution_str: str,
     ground_truth=None,
     extra_info: dict | None = None,
+    gate_only: bool = False,
     **kwargs,
 ) -> dict:
     """Return {"score": reward, ...} with only the core scalar metrics logged to W&B."""
     info = extra_info or {}
     with _lock:
-        scorer = reward_fn()
+        scorer = reward_fn(gate_only=gate_only)
         result = scorer(info["content"], solution_str, finish_reason=None, extra_info=info)
     return {
         "score": float(result["reward"]),

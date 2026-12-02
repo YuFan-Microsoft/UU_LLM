@@ -32,7 +32,7 @@ from utils import build_prompt_ids  # noqa: E402
 
 DATA_SOURCE = "user_profile_l2"
 VAL_BATCH_ID = "val"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 DATASET = f"{l2_rl_data.HF_REPO}/{l2_rl_data.HF_CONFIG_NAME}"
 
 
@@ -51,6 +51,7 @@ def build_example(row: dict, encode, max_prompt_length: int) -> dict | None:
         for b in (row.get("future_behaviors") or [])
         if isinstance(b, dict) and b.get("action")
     ]
+    ref_decisions = l2_rl_data.normalize_ref_decisions(row.get("ref_decisions"))
     return {
         "data_source": DATA_SOURCE,
         "prompt": [{"role": "user", "content": content}],
@@ -67,6 +68,7 @@ def build_example(row: dict, encode, max_prompt_length: int) -> dict | None:
             "prev_snapshot": prev_snapshot,
             "delta": delta,
             "future": future,
+            "ref_decisions": ref_decisions,
         },
     }
 
@@ -190,6 +192,23 @@ def write(args: argparse.Namespace, val: list[dict], train: list[dict]) -> None:
     for row in train[::args.batch_size]:
         lang = row["extra_info"]["language"]
         languages[lang] = languages.get(lang, 0) + 1
+
+    def ref_stats(split_rows: list[dict]) -> dict:
+        labeled = sum(1 for r in split_rows if r["extra_info"].get("ref_decisions"))
+        n_merge = sum(
+            1 for r in split_rows for d in r["extra_info"].get("ref_decisions", []) if d.get("action") == "merge"
+        )
+        n_add = sum(
+            1 for r in split_rows for d in r["extra_info"].get("ref_decisions", []) if d.get("action") == "add"
+        )
+        total = n_merge + n_add
+        return {
+            "labeled_rows": labeled,
+            "ref_merge_ratio": round(n_merge / total, 4) if total else 0.0,
+        }
+
+    train_ref = ref_stats(train)
+    val_ref = ref_stats(val)
     meta = {
         "dataset": DATASET,
         "format_version": FORMAT_VERSION,
@@ -199,6 +218,10 @@ def write(args: argparse.Namespace, val: list[dict], train: list[dict]) -> None:
         "train_rows": len(train),
         "train_batches": len(train) // args.batch_size,
         "val_rows": len(val),
+        "train_labeled_rows": train_ref["labeled_rows"],
+        "val_labeled_rows": val_ref["labeled_rows"],
+        "train_ref_merge_ratio": train_ref["ref_merge_ratio"],
+        "val_ref_merge_ratio": val_ref["ref_merge_ratio"],
         "train_batches_per_language": dict(sorted(languages.items(), key=lambda item: -item[1])),
         "max_prompt_length": args.max_prompt_length,
         "max_prompt_tokens": max(tokens),

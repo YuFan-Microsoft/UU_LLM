@@ -4,12 +4,14 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
 
 ## Files
 
-- `rl_data.py`: loads `RL_User_Profile_Layer2_inferred` (`train_1w` / `test_1w`) from Hugging Face or `--data_dir`.
+- `generate_ref_labels.py` / `run_generate_ref_labels.sh`: **One-time offline HF dataset labeling** — runs multi-GPU vLLM with
+  the fixed SFT checkpoint (`--n 5` majority vote over 3-rule gate-passing samples, resumable per Parquet shard across
+  all 41 shards of `RL_User_Profile_Layer2_inferred`) to append a fixed `ref_decisions` column
+  (`[{"delta_interest_name", "action", "snapshot_interest_name"}]`) and upload back to Hugging Face.
+- `rl_data.py`: loads `RL_User_Profile_Layer2_inferred` (`train_1w` / `test_1w`, including `ref_decisions`) from
+  Hugging Face or `--data_dir`.
 - `prepare_data.py`: converts `train_1w` / `test_1w` into verl `train.parquet` (single-language fixed batches),
-  `val.parquet`, and `meta.json`.
-- `generate_ref_labels.py` / `run_stage1_label.sh`: **Stage 1** — runs multi-GPU vLLM with the SFT checkpoint
-  (`--n 5` majority vote over 3-rule gate-passing samples) to annotate every prompt's per-delta reference
-  `(action, snapshot_interest_name)` decisions into `extra_info.ref_decisions`.
+  `val.parquet`, and `meta.json`, carrying `ref_decisions` into `extra_info`.
 - `l2_reward.py`: single reward definition (`L2Reward`):
   - **0/1 Gate (3 core rule groups)**:
     1. **Format**: valid V3 Layer-2 JSON, exact keys & non-empty strings, not truncated.
@@ -18,14 +20,14 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
        snapshot allows a shared global name and requires exact trimmed string agreement (`conflicting_merged_names`);
        no duplicate or colliding names in the resulting profile.
   - **Continuous score (`L2Reward.score_content`)**:
-    - When `extra_info["ref_decisions"]` is present (default 2-stage flow), returns the per-delta exact match rate
-      against `(action, snapshot_interest_name)` (leaving `merged_interest_name` and `actual_activity` wording free
-      under the 3-rule gate), preventing `merge -> add` reward hacking.
-    - When `ref_decisions` is absent (`USE_REF_LABELS=0`), falls back to gate-only `(1.0, {})`.
-- `verl_reward.py`: verl `compute_score` entry point returning `score` plus diagnostic merge/add/consistency and
-  reference-match metrics.
-- `run_l2_grpo.sh`: **Stage 2** — GRPO launcher (FSDP2 + vLLM rollout + optional multi-task SFT replay reusing
-  `l1/sft_replay.py`). Automatically runs Stage 1 first if `LABELED_DATA_DIR/train.parquet` does not exist yet.
+    - Default (`USE_REF_LABELS=1`): per-delta exact match rate against the fixed SFT `ref_decisions`
+      `(action, snapshot_interest_name)` (leaving `merged_interest_name` and `actual_activity` wording free under the
+      3-rule gate), preventing `merge -> add` reward hacking across SFT -> L2, L1-RL -> L2, and L1+L2 runs.
+    - Ablation (`USE_REF_LABELS=0` / `gate_only=True`): gate-only `(1.0, {})`.
+- `verl_reward.py`: verl `compute_score` entry point logging only the core W&B metrics (`reward`, `rule_pass`,
+  `merge_ratio`, `merge_match_rate`, `add_match_rate`).
+- `run_l2_grpo.sh`: single-stage GRPO launcher (FSDP2 + vLLM rollout + optional multi-task SFT replay reusing
+  `l1/sft_replay.py`), reading the pre-labeled HF dataset directly.
 - `test_l2_reward.py`: CPU unit tests (no PyTorch or GPUs required).
 
 ## Usage
@@ -33,21 +35,19 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
 ```bash
 cd UU_LLM/code/trainer/GRPO/l2/rl_trainer
 
-# Stage 1: generate SFT reference merge/add labels (multi-GPU vLLM, default REF_N=5)
-CHECKPOINT=/path/to/checkpoint bash run_stage1_label.sh
+# One-time offline: annotate HF RL_User_Profile_Layer2_inferred with fixed SFT ref_decisions & upload to HF
+# (resumable per shard; set UPLOAD=0 to keep local only, or REF_N=1 REF_TEMPERATURE=0 for greedy)
+CHECKPOINT=/path/to/sft_ckpt bash run_generate_ref_labels.sh
 
-# Stage 2: start GRPO training using Stage-1 labels (64 prompts x 16 answers, SFT replay enabled)
-CHECKPOINT=/path/to/checkpoint bash run_l2_grpo.sh
+# Any RL run (from SFT ckpt or L1-RL ckpt): launch GRPO directly from HF
+CHECKPOINT=/path/to/rl_init_ckpt bash run_l2_grpo.sh
 
-# Optional: greedy 1-pass Stage 1 (faster)
-REF_N=1 REF_TEMPERATURE=0 REF_TOP_P=1 CHECKPOINT=/path/to/checkpoint bash run_stage1_label.sh
-
-# Smoke test without SFT replay (auto-runs Stage 1 if missing)
+# Smoke test without SFT replay
 SFT_REPLAY=0 NUM_TRAIN_BATCHES=4 NUM_VAL=16 LOGGER="['console']" \
-  CHECKPOINT=/path/to/checkpoint bash run_l2_grpo.sh
+  CHECKPOINT=/path/to/rl_init_ckpt bash run_l2_grpo.sh
 
-# Gate-only mode (skip Stage 1 reference matching)
-USE_REF_LABELS=0 CHECKPOINT=/path/to/checkpoint bash run_l2_grpo.sh
+# Gate-only ablation (reuses the same DATA_DIR)
+USE_REF_LABELS=0 CHECKPOINT=/path/to/rl_init_ckpt bash run_l2_grpo.sh
 
 # Run CPU unit tests locally
 python3 -m unittest test_l2_reward.py -v

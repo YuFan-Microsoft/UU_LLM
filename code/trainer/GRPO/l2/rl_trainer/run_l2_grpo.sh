@@ -1,10 +1,14 @@
 #!/bin/bash
-# Stage 2 of L2 GRPO (no KL) with optional multi-task SFT replay, modeled after code/trainer/GRPO/l1/run_l1_grpo.sh.
+# L2 GRPO (no KL) with optional multi-task SFT replay, modeled after code/trainer/GRPO/l1/run_l1_grpo.sh.
 # Usage:
-#   Stage 1 (optional, auto-run if missing): CHECKPOINT=/path/to/ckpt bash run_stage1_label.sh
-#   Stage 2 (RL training):                   CHECKPOINT=/path/to/ckpt bash run_l2_grpo.sh [Hydra overrides]
+#   # One-time offline HF labeling (adds fixed SFT `ref_decisions` column to HF RL_User_Profile_Layer2_inferred):
+#   CHECKPOINT=/path/to/sft_ckpt bash run_generate_ref_labels.sh
+#
+#   # Launch RL training (from SFT ckpt, L1-RL ckpt, etc.) directly using the HF `ref_decisions`:
+#   CHECKPOINT=/path/to/ckpt bash run_l2_grpo.sh [Hydra overrides]
+#
 # Defaults: 64 prompts x 16 answers; replay 2 rows/GPU, coefficient 0.1; USE_REF_LABELS=1 (3-rule gate + per-delta
-# SFT reference decision match rate). Set USE_REF_LABELS=0 for gate-only mode.
+# fixed SFT reference decision match rate from HF). Set USE_REF_LABELS=0 for gate-only ablation.
 # Limits: context 25600 tokens, response 8192 tokens.
 # SFT_REPLAY=0 disables replay and extra SFT evaluation.
 set -euo pipefail
@@ -55,15 +59,7 @@ if [ "$PPO_MAX_TOKEN_LEN_PER_GPU" -lt $((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH
        "($((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH)))" >&2
   exit 1
 fi
-DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1}
-REF_CHECKPOINT=${REF_CHECKPOINT:-$CHECKPOINT}
-REF_N=${REF_N:-5}
-REF_TEMPERATURE=${REF_TEMPERATURE:-0.6}
-REF_TOP_P=${REF_TOP_P:-0.8}
-ENGINE_PRESET=${ENGINE_PRESET:-best}
-LABELED_DATA_DIR=${LABELED_DATA_DIR:-${DATA_DIR}_ref_$(basename "$REF_CHECKPOINT")_n${REF_N}}
-TRAIN_DATA_DIR="$DATA_DIR"
-[ "$USE_REF_LABELS" = 0 ] || TRAIN_DATA_DIR="$LABELED_DATA_DIR"
+DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v2}
 LOGGER=${LOGGER:-"['console','wandb']"}
 
 mkdir -p "$OUTPUT_DIR"
@@ -84,34 +80,15 @@ if [[ "$LOGGER" == *wandb* ]] && [ -z "${WANDB_API_KEY:-}" ]; then
   fi
 fi
 
-ALL_GPUS=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)}
-TRAIN_GPUS=${TRAIN_GPUS:-$ALL_GPUS}
-N_TRAIN_GPUS=$(echo "$TRAIN_GPUS" | tr ',' '\n' | grep -c .)
-
-if [ ! -f "$TRAIN_DATA_DIR/train.parquet" ]; then
-  if [ ! -f "$DATA_DIR/train.parquet" ]; then
-    PREP_EXTRA=()
-    [ -z "${SOURCE_DATA_DIR:-}" ] || PREP_EXTRA+=(--data_dir "$SOURCE_DATA_DIR")
-    [ -z "${LANGUAGE:-}" ] || PREP_EXTRA+=(--language "$LANGUAGE")
-    python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
-      --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
-      --max_prompt_length "$MAX_PROMPT_LENGTH" "${PREP_EXTRA[@]}"
-  fi
-  if [ "$USE_REF_LABELS" = 1 ]; then
-    echo "Stage 1: generating SFT reference merge/add labels on GPUs $TRAIN_GPUS -> $LABELED_DATA_DIR"
-    CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 "$HERE/generate_ref_labels.py" \
-      --input_dir "$DATA_DIR" \
-      --output_dir "$LABELED_DATA_DIR" \
-      --checkpoint "$REF_CHECKPOINT" \
-      --n "$REF_N" \
-      --temperature "$REF_TEMPERATURE" \
-      --top_p "$REF_TOP_P" \
-      --max_tokens "$MAX_RESPONSE_LENGTH" \
-      --seed "$SEED" \
-      --engine_preset "$ENGINE_PRESET"
-  fi
+if [ ! -f "$DATA_DIR/train.parquet" ]; then
+  PREP_EXTRA=()
+  [ -z "${SOURCE_DATA_DIR:-}" ] || PREP_EXTRA+=(--data_dir "$SOURCE_DATA_DIR")
+  [ -z "${LANGUAGE:-}" ] || PREP_EXTRA+=(--language "$LANGUAGE")
+  python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
+    --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
+    --max_prompt_length "$MAX_PROMPT_LENGTH" "${PREP_EXTRA[@]}"
 fi
-python3 - "$TRAIN_DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$USE_REF_LABELS" <<'EOF'
+python3 - "$DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$USE_REF_LABELS" <<'EOF'
 import json, sys
 from l2.rl_trainer.prepare_data import DATASET, FORMAT_VERSION
 
@@ -122,11 +99,11 @@ if meta.get("dataset") != DATASET or meta.get("format_version") != FORMAT_VERSIO
 if meta["batch_size"] != int(sys.argv[2]) or meta["max_prompt_length"] > int(sys.argv[3]):
     sys.exit(f"{sys.argv[1]}: batch_size {meta['batch_size']} / max_prompt_length {meta['max_prompt_length']} do not "
              f"match TRAIN_BATCH_SIZE {sys.argv[2]} / MAX_PROMPT_LENGTH {sys.argv[3]}; use another DATA_DIR")
-if int(sys.argv[4]) == 1:
-    ref = meta.get("ref_labels")
-    train_labeled = ((ref or {}).get("splits") or {}).get("train", {}).get("labeled_rows", 0)
-    if not ref or train_labeled <= 0:
-        sys.exit(f"{sys.argv[1]}: USE_REF_LABELS=1 requires Stage-1 ref_labels metadata; run run_stage1_label.sh first")
+if int(sys.argv[4]) == 1 and meta.get("train_labeled_rows", 0) <= 0:
+    sys.exit(
+        f"{sys.argv[1]}: USE_REF_LABELS=1 requires `ref_decisions` in {DATASET}. "
+        f"Run `bash run_generate_ref_labels.sh` once to annotate & upload the HF dataset (or pass SOURCE_DATA_DIR=<dir>)."
+    )
 EOF
 
 SFT_ARGS=()
@@ -175,18 +152,25 @@ EOF
   )
 fi
 
-REWARD_MODE="gate-only"
-[ "$USE_REF_LABELS" = 0 ] || REWARD_MODE="3-rule gate + SFT ref-decision match ($TRAIN_DATA_DIR)"
+ALL_GPUS=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)}
+TRAIN_GPUS=${TRAIN_GPUS:-$ALL_GPUS}
+N_TRAIN_GPUS=$(echo "$TRAIN_GPUS" | tr ',' '\n' | grep -c .)
+GATE_ONLY="False"
+REWARD_MODE="3-rule gate + SFT ref-decision match"
+if [ "$USE_REF_LABELS" = 0 ]; then
+  GATE_ONLY="True"
+  REWARD_MODE="gate-only"
+fi
 echo "L2 GRPO ($REWARD_MODE); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GPUs)"
 
 # Preflight reward check before starting Ray.
-python3 - "$TRAIN_DATA_DIR" <<'EOF'
+python3 - "$DATA_DIR" "$GATE_ONLY" <<'EOF'
 import json, sys
 import pyarrow.parquet as pq
 from l2.rl_trainer import l2_reward
 from l2.rl_trainer.verl_reward import compute_score
 
-data_dir = sys.argv[1]
+data_dir, gate_only = sys.argv[1], sys.argv[2] == "True"
 row = pq.read_table(f"{data_dir}/val.parquet").to_pylist()[0]
 extra = row["extra_info"]
 norm_name = l2_reward.user_profile_rules.normalize_name
@@ -217,7 +201,7 @@ cases = [
     ("same_name_only", json.dumps({"decisions": same_name_decisions}, ensure_ascii=False)),
 ]
 ref_decisions = list(extra.get("ref_decisions") or [])
-if ref_decisions:
+if ref_decisions and not gate_only:
     ref_by_delta = {r["delta_interest_name"]: r for r in ref_decisions}
     ref_out = []
     for item in extra["delta"]:
@@ -248,7 +232,9 @@ if ref_decisions:
     cases.append(("ref_match", json.dumps({"decisions": ref_out}, ensure_ascii=False)))
 
 for label, text in cases:
-    result = compute_score(row["data_source"], text, row["reward_model"]["ground_truth"], extra)
+    result = compute_score(
+        row["data_source"], text, row["reward_model"]["ground_truth"], extra, gate_only=gate_only
+    )
     print(f"Preflight reward ({label}): {result}", flush=True)
 EOF
 
@@ -270,8 +256,8 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
     algorithm.norm_adv_by_std_in_grpo=True \
     algorithm.use_kl_in_reward=False \
-    data.train_files="$TRAIN_DATA_DIR/train.parquet" \
-    data.val_files="$TRAIN_DATA_DIR/val.parquet" \
+    data.train_files="$DATA_DIR/train.parquet" \
+    data.val_files="$DATA_DIR/val.parquet" \
     data.train_batch_size="$TRAIN_BATCH_SIZE" \
     data.max_prompt_length="$MAX_PROMPT_LENGTH" \
     data.max_response_length="$MAX_RESPONSE_LENGTH" \
@@ -311,6 +297,7 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     reward.num_workers="${REWARD_NUM_WORKERS:-8}" \
     reward.custom_reward_function.path="$HERE/verl_reward.py" \
     reward.custom_reward_function.name=compute_score \
+    +reward.custom_reward_function.reward_kwargs.gate_only="$GATE_ONLY" \
     trainer.critic_warmup=0 \
     +trainer.skip_on_policy_old_log_prob=True \
     trainer.logger="$LOGGER" \

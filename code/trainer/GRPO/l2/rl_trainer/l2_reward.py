@@ -16,7 +16,7 @@ from this gate.
 Continuous score hook:
   Once an answer passes the 0/1 gate, L2Reward.score_content(payload, output, extra_info) computes the reward in [0, 1]
   plus any optional diagnostic metrics.
-  - When extra_info["ref_decisions"] is present and non-empty (Stage-1 SFT reference labels), score_content returns the
+  - When extra_info["ref_decisions"] is present and non-empty (fixed SFT reference labels in HF), score_content returns the
     per-delta exact decision match rate: an "add" matches "add", and a "merge" matches "merge" into the same normalized
     snapshot_interest_name (merged_interest_name / actual_activity wording stay free under the 3-rule gate).
   - When ref_decisions is absent or empty (gate-only mode), it falls back to returning (1.0, {}).
@@ -289,6 +289,9 @@ def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dic
 class L2Reward:
     """Layer-2 GRPO reward: 3-rule 0/1 gate + pluggable score_content hook."""
 
+    def __init__(self, gate_only: bool = False):
+        self.gate_only = bool(gate_only)
+
     def score_content(
         self,
         payload: dict,
@@ -297,8 +300,10 @@ class L2Reward:
     ) -> tuple[float, dict[str, float | None]]:
         """Continuous score in [0, 1] for an answer that passed the 0/1 gate.
 
-        Uses per-delta match rate against extra_info["ref_decisions"] when provided; otherwise returns (1.0, {}).
+        Uses per-delta match rate against extra_info["ref_decisions"] unless gate_only=True or ref_decisions is empty.
         """
+        if self.gate_only:
+            return 1.0, {}
         raw_ref = (extra_info or {}).get("ref_decisions")
         ref_decisions = list(raw_ref) if raw_ref is not None else []
         if not ref_decisions:

@@ -24,6 +24,26 @@ HF_CONFIG_NAME = "RL_User_Profile_Layer2_inferred"
 HF_SUBDIR = "RL_User_Profile_Layer2_inferred"
 SPLITS = ("train_1w", "test_1w")
 COLUMNS = ["user_id", "language", "date", "prompt", "prompt_tokens", "prev_snapshot", "delta", "future_behaviors"]
+OPTIONAL_COLUMNS = ["ref_decisions"]
+
+
+def normalize_ref_decisions(raw) -> list[dict]:
+    """Normalize per-delta reference decisions to [{delta_interest_name, action, snapshot_interest_name}]."""
+    out = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        delta_name = item.get("delta_interest_name")
+        action = item.get("action")
+        if not isinstance(delta_name, str) or action not in ("merge", "add"):
+            continue
+        snap_name = item.get("snapshot_interest_name") if action == "merge" else ""
+        out.append({
+            "delta_interest_name": delta_name,
+            "action": action,
+            "snapshot_interest_name": snap_name if isinstance(snap_name, str) else "",
+        })
+    return out
 
 
 def normalize_interests(raw) -> list[dict]:
@@ -85,7 +105,9 @@ def load_source_rows(paths: list[Path]) -> list[dict]:
 
     rows = []
     for path in paths:
-        rows.extend(pq.read_table(path, columns=COLUMNS).to_pylist())
+        schema_names = set(pq.read_schema(path).names)
+        cols = COLUMNS + [col for col in OPTIONAL_COLUMNS if col in schema_names]
+        rows.extend(pq.read_table(path, columns=cols).to_pylist())
     return rows
 
 
@@ -95,10 +117,12 @@ __all__ = [
     "HF_CONFIG_NAME",
     "HF_REPO",
     "HF_SUBDIR",
+    "OPTIONAL_COLUMNS",
     "SPLITS",
     "hf_token",
     "load_source_rows",
     "normalize_interests",
+    "normalize_ref_decisions",
     "rl_data_files",
     "row_key",
 ]
