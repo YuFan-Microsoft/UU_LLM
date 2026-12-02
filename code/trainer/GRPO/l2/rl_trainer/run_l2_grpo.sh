@@ -144,18 +144,25 @@ echo "L2 GRPO (gate-only reward); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GP
 python3 - "$DATA_DIR" <<'EOF'
 import json, sys
 import pyarrow.parquet as pq
+from l2.rl_trainer import l2_reward
 from l2.rl_trainer.verl_reward import compute_score
 
 data_dir = sys.argv[1]
 row = pq.read_table(f"{data_dir}/val.parquet").to_pylist()[0]
 extra = row["extra_info"]
-snap_norm = {i["interest_name"].strip().lower() for i in extra["prev_snapshot"]}
+norm_name = l2_reward.user_profile_rules.normalize_name
+snap_by_norm = {
+    norm_name(i["interest_name"]): i["interest_name"]
+    for i in extra["prev_snapshot"]
+    if norm_name(i["interest_name"])
+}
 decisions = []
 for item in extra["delta"]:
     name = item["interest_name"]
     act = item.get("actual_activity") or "activity"
-    if name.strip().lower() in snap_norm:
-        snap_name = next(s["interest_name"] for s in extra["prev_snapshot"] if s["interest_name"].strip().lower() == name.strip().lower())
+    norm = norm_name(name)
+    if norm and norm in snap_by_norm:
+        snap_name = snap_by_norm[norm]
         decisions.append({
             "action": "merge",
             "delta_interest_name": name,

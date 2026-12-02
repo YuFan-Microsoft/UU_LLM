@@ -70,6 +70,17 @@ class TestL2GateRules(unittest.TestCase):
         self.assertEqual(res["reward"], 0.0)
         self.assertIn("empty_text", res["violations"])
 
+        # Punctuation-only merged_interest_name
+        res = self.scorer(prompt, json.dumps({"decisions": [merge_dec("Sports", "Music", "...")]}))
+        self.assertEqual(res["reward"], 0.0)
+        self.assertIn("empty_text", res["violations"])
+
+        # V1 optional temporal key is rejected under strict V3 JSON schema
+        res = self.scorer(prompt, json.dumps({"decisions": [{**add_dec("Sports"), "temporal": "ShortTerm"}]}))
+        self.assertEqual(res["reward"], 0.0)
+        self.assertFalse(res["json_valid"])
+        self.assertIn("invalid_json", res["violations"])
+
         # Truncated even if JSON happens to parse
         res = self.scorer(prompt, json.dumps({"decisions": [add_dec("Sports")]}), finish_reason="length")
         self.assertEqual(res["reward"], 0.0)
@@ -138,6 +149,15 @@ class TestL2GateRules(unittest.TestCase):
         self.assertEqual(res["reward"], 0.0)
         self.assertIn("conflicting_merged_names", res["violations"])
         self.assertNotIn("same_name_merge_renamed", res["violations"])
+        self.assertEqual(res["has_conflicting_names"], 1.0)
+
+        # Many-to-one differing only in case/punctuation -> fail (must match exact trimmed string)
+        res = self.scorer(prompt2, json.dumps({"decisions": [
+            merge_dec("Women's Fashion", "Women's Fashion", "Fashion Shopping"),
+            merge_dec("Online Fashion Shopping", "Women's Fashion", "fashion-shopping"),
+        ]}))
+        self.assertEqual(res["reward"], 0.0)
+        self.assertIn("conflicting_merged_names", res["violations"])
         self.assertEqual(res["has_conflicting_names"], 1.0)
 
     def test_rule3_name_collisions(self):

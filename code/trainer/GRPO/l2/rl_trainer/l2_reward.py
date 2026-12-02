@@ -29,7 +29,7 @@ if str(INFERENCE_DIR) not in sys.path:
     sys.path.insert(0, str(INFERENCE_DIR))
 
 import user_profile_rules  # noqa: E402
-from utils import parse_json_object  # noqa: E402
+from utils import layer2_keys_valid, parse_json_object  # noqa: E402
 
 INVALID_REWARD = 0.0
 DIAGNOSTIC_SIGNALS = (
@@ -60,7 +60,7 @@ def input_payload(content: str) -> dict:
 def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tuple[dict, dict | None]:
     """Run strictly the 3 Layer-2 gate rule groups (Format, Coverage, Consistency) on one model output."""
     output = parse_json_object(text)
-    json_valid = output is not None and user_profile_rules.layer2_keys_valid(output)
+    json_valid = output is not None and layer2_keys_valid(output)
     violations: set[str] = set()
     if finish_reason == "length":
         violations.add("truncated")
@@ -85,6 +85,7 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
 
     decision_count_by_delta: Counter[str] = Counter()
     merged_names_by_snapshot: dict[str, set[str]] = defaultdict(set)
+    merged_raw_names_by_snapshot: dict[str, set[str]] = defaultdict(set)
     merges_by_snapshot: dict[str, list[tuple[str, str]]] = defaultdict(list)
     added_names: list[str] = []
 
@@ -93,7 +94,11 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
         if not isinstance(action, str) or action not in user_profile_rules.L2_DECISION_KEYS:
             violations.add("unexpected_keys")
             continue
-        user_profile_rules.check_layer2_decision_fields(decision, action, violations)
+        expected_keys = user_profile_rules.L2_DECISION_KEYS[action]
+        if set(decision) != expected_keys:
+            violations.add("unexpected_keys")
+        if not all(user_profile_rules.has_text(decision.get(key)) for key in expected_keys):
+            violations.add("empty_text")
 
         delta_name = decision.get("delta_interest_name")
         if isinstance(delta_name, str):
@@ -102,12 +107,17 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
             violations.add("unknown_delta_name")
 
         if action == "merge":
-            result_name = user_profile_rules.normalize_name(decision.get("merged_interest_name"))
+            raw_merged_name = decision.get("merged_interest_name")
+            result_name = user_profile_rules.normalize_name(raw_merged_name)
+            if not result_name:
+                violations.add("empty_text")
             snapshot_name = decision.get("snapshot_interest_name")
             if snapshot_name not in snapshot_names:
                 violations.add("unknown_snapshot_name")
             norm_snapshot = user_profile_rules.normalize_name(snapshot_name)
             merged_names_by_snapshot[norm_snapshot].add(result_name)
+            if isinstance(raw_merged_name, str):
+                merged_raw_names_by_snapshot[norm_snapshot].add(raw_merged_name.strip())
             if norm_snapshot:
                 merges_by_snapshot[norm_snapshot].append(
                     (user_profile_rules.normalize_name(delta_name), result_name)
@@ -128,7 +138,7 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
             norm_delta, result_name = entries[0]
             if norm_delta == norm_snapshot != result_name:
                 violations.add("same_name_merge_renamed")
-        elif len(merged_names_by_snapshot[norm_snapshot]) > 1:
+        elif len(merged_raw_names_by_snapshot[norm_snapshot]) > 1:
             violations.add("conflicting_merged_names")
 
     result_names = [name for names in merged_names_by_snapshot.values() for name in names] + added_names
