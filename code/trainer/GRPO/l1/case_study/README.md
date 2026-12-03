@@ -11,10 +11,10 @@ Read what a checkpoint writes and what the GRPO reward makes of it, in two ways:
 `layer1_sampling.py` rolls out a GRPO-sized group of
 answers per prompt with a checkpoint (the SFT one, or a GRPO step's Hugging Face copy) on a fixed subset of the RL
 data, or takes the answers a GRPO run generated at one validation step, and scores every answer with the reward of
-`../l1/l1_reward.py`, the single Layer-1 reward definition shared with the GRPO trainer. Rollouts are generated once;
+`../l1_reward.py`, the single Layer-1 reward definition shared with the GRPO trainer. Rollouts are generated once;
 `score` can be re-run as the reward definition changes. `trend` tabulates the reward over a run's validation steps.
 
-## Reward (`../l1/l1_reward.py`)
+## Reward (`../l1_reward.py`)
 
 The reward of one answer is 0 when it breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation,
 any `interest_name` or `topic` over its label token limit in generation-tokenizer tokens: 6 when the interest's cited
@@ -63,7 +63,7 @@ reward_fn(content, text, finish_reason, next_week_actions, past_freqs, future_fr
   a GRPO run starts one).
 
 ```bash
-cd UU_LLM/code/trainer/GRPO/case_study
+cd UU_LLM/code/trainer/GRPO/l1/case_study
 sh run_layer1_sampling.sh                                                      # default checkpoint (in the script)
 sh run_layer1_sampling.sh <ckpt_dir>                                           # -> outputs/<checkpoint name>/report.html
 # or step by step
@@ -152,7 +152,7 @@ summary and, for the first `--report_prompts` prompts, the input signals and eve
 
 | Signal | Meaning |
 | --- | --- |
-| `reward` | The GRPO reward of `../l1/l1_reward.py` (above) |
+| `reward` | The GRPO reward of `../l1_reward.py` (above) |
 | `json_valid` | Exactly the V3 Layer-1 schema `{"interests":[{"topics":[{"evidence","topic"}],"interest_name","actual_activity"}]}` with the right value types (no topic source, intent or content locale) |
 | `rule_pass` | The shared GRPO judgement: JSON-valid and no violation (`user_profile_rules.score_example`, `truncated`, `interest_name_too_long` / `topic_too_long` for any name or topic over its limit: 6 generation-tokenizer tokens for an English interest, else 10; `interest_name_joins_concepts` / `interest_name_not_title_case` for an English interest_name joining concepts (a standalone and / +, a slash or comma, an & outside an acronym) or not in Title Case) |
 | `n_interests` | Number of interests written |

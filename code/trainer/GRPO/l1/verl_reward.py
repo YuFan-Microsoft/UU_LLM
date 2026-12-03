@@ -76,8 +76,21 @@ def compute_score(data_source, solution_str: str, ground_truth, extra_info: dict
     with _lock:
         scorer = reward_fn(embedding_model, embedding_url, embedding_batch_size, tokenizer)
         batch_id = str(extra_info["batch_id"])
-        if batch_id != _state["batch_id"]:
-            scorer.set_pools(**load_pools(pool_file, batch_id))
+        prev_batch_id = _state.get("batch_id")
+        if batch_id != prev_batch_id:
+            val_pools = _state.setdefault("val_pools", {})
+            is_val = batch_id.startswith("val-")
+            prev_is_val = isinstance(prev_batch_id, str) and prev_batch_id.startswith("val-")
+            if is_val:
+                if not prev_is_val:
+                    val_pools.clear()
+                pool_key = (pool_file, batch_id)
+                if pool_key not in val_pools:
+                    val_pools[pool_key] = load_pools(pool_file, batch_id)
+                scorer.set_pools(**val_pools[pool_key], clear_cache=not prev_is_val)
+            else:
+                val_pools.clear()
+                scorer.set_pools(**load_pools(pool_file, batch_id), clear_cache=True)
             _state["batch_id"] = batch_id
         result = scorer(extra_info["content"], solution_str, None, [str(action) for action in ground_truth],
                         extra_info["past_freq"], extra_info["future_freq"])

@@ -6,20 +6,22 @@ used for training and for the case study, so a case-study report shows what the 
 
 ```
 GRPO/
-├── run_l1_grpo.sh            launcher: data (once), embedding server, preflight, then python -m verl.trainer.main_ppo
-├── serve_embedding.sh        the reward's Qwen3-Embedding-8B on vLLM, on this node or another one (ssh)
 ├── log_to_wandb.py           node-0's whole train.log into the W&B Logs tab (W&B shared mode, started by launchers)
 ├── watchdog.sh               restarts a crashed or hung run (and the embedding server) until training finishes
 ├── DISTRIBUTED_TRAINING_GUIDE.md  distributed RL/replay setup, data, checkpoints and monitoring
 ├── GRPO_TRAINING_NOTES.md    record of the first 2-node run: deployment, the problems hit and their fixes (Chinese)
 ├── l1/                       Layer-1 RL code
+│   ├── run_l1_grpo.sh        launcher: data (once), embedding server, preflight, then python -m verl.trainer.main_ppo
+│   ├── serve_embedding.sh    the reward's Qwen3-Embedding-8B on vLLM, on this node or another one (ssh)
+│   ├── embed_actions.py      offline Qwen3-Embedding document embedder
 │   ├── l1_reward.py          the reward (L1Reward)
 │   ├── rl_data.py            RL_User_Profile_Layer1_V1: download, cleaning, seeded row order (shared)
 │   ├── prepare_data.py       -> verl train / val parquet with fixed batches + the reward pool of every batch
 │   ├── sft_replay.py         V3 replay preparation, fixed test subsets and deterministic weighted sampling
 │   ├── sft_runtime.py        joint actor updates, held-out PPL and SFT guardrail evaluation
-│   └── verl_reward.py        verl entry point (compute_score): the batch's pool, then L1Reward
-├── case_study/               read answers and their reward: checkpoint rollouts, a run's validation steps, trend
+│   ├── verl_reward.py        verl entry point (compute_score): the batch's pool, then L1Reward
+│   └── case_study/           read answers and their reward: checkpoint rollouts, a run's validation steps, trend
+├── l2/                       Layer-2 RL code (data_prepare/, case_study/, rl_trainer/)
 └── verl/                     upstream verl v0.9.1 with local training/replay patches (Apache-2.0: verl/LICENSE, verl/Notice.txt)
 ```
 
@@ -106,7 +108,7 @@ enter the reward directly (`past_assignment` does reward citing up to 0.7 of the
 
 The batch's visible prompt actions are embedded once per batch and read back for each answer's `past_assignment`;
 they are excluded when removed by the 200-signal cap or token-budget trimming. The next-week actions of the batch are
-the future pool. Query embeddings and shared action embeddings are reused. See `case_study/README.md` for details.
+the future pool. Query embeddings and shared action embeddings are reused. See `l1/case_study/README.md` for details.
 
 ## Where it comes from
 
@@ -124,22 +126,22 @@ sequences through the gated-delta-net layers). None of the SID changes apply to 
 ## Run
 
 Inside the UU_LLM Docker image (which installs `fasttext-wheel` for the reward's language rule). The run starts from
-`/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT` (`DEFAULT_CHECKPOINT` in `run_l1_grpo.sh` and
+`/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT` (`DEFAULT_CHECKPOINT` in `l1/run_l1_grpo.sh` and
 `l1/rl_data.py`; `CHECKPOINT=...` for another). verl trains on one node; the reward's Qwen3-Embedding-8B gets a GPU
 of its own:
 
 | Layout | Command | Training GPUs |
 | --- | --- | --- |
-| One 8-GPU node (default) | `bash run_l1_grpo.sh` | GPUs 0-6 (GPU 7 serves the embeddings; stopped when the launcher exits) |
-| Two nodes | `EMBEDDING_NODE=node-1 bash run_l1_grpo.sh` | all 8 of this node (GPU 0 of node-1 serves, left running) |
-| A whole embedding node | `EMBEDDING_NODE=node-4 EMBEDDING_GPUS=0,1,2,3,4,5,6,7 bash run_l1_grpo.sh` | all (8 servers on node-4, ports 8100-8107) |
-| Servers already running | `EMBEDDING_URL=http://<host>:8100[,http://<host>:8101,...] bash run_l1_grpo.sh` | all |
+| One 8-GPU node (default) | `bash l1/run_l1_grpo.sh` | GPUs 0-6 (GPU 7 serves the embeddings; stopped when the launcher exits) |
+| Two nodes | `EMBEDDING_NODE=node-1 bash l1/run_l1_grpo.sh` | all 8 of this node (GPU 0 of node-1 serves, left running) |
+| A whole embedding node | `EMBEDDING_NODE=node-4 EMBEDDING_GPUS=0,1,2,3,4,5,6,7 bash l1/run_l1_grpo.sh` | all (8 servers on node-4, ports 8100-8107) |
+| Servers already running | `EMBEDDING_URL=http://<host>:8100[,http://<host>:8101,...] bash l1/run_l1_grpo.sh` | all |
 
-`serve_embedding.sh [node]` starts one server per GPU of `EMBEDDING_GPUS` (default one GPU: `EMBEDDING_GPU`, 0 on
+`l1/serve_embedding.sh [node]` starts one server per GPU of `EMBEDDING_GPUS` (default one GPU: `EMBEDDING_GPU`, 0 on
 another node, the last visible GPU here), the i-th on port 8100 + i (detached: `setsid nohup`, so they survive the
 shell or ssh session; bound to `0.0.0.0` on another node, `127.0.0.1` here), reuses the ones already answering and
 restarts the others, waits for every `/health` (loading and CUDA-graph capture take 1-3 minutes, in parallel), and
-prints the URLs comma-separated; `serve_embedding.sh stop [node]` stops them all. Another node needs
+prints the URLs comma-separated; `l1/serve_embedding.sh stop [node]` stops them all. Another node needs
 passwordless ssh, `vllm`, and the model path (the `/yufan` blob) mounted, not this code; the logs are
 `/tmp/l1_embedding/embedding_server_<port>.log` there.
 
@@ -165,9 +167,9 @@ directory above it, e.g. the job directory `UU_LLM` was copied into):
 
 ```bash
 cd UU_LLM/code/trainer/GRPO
-nohup bash run_l1_grpo.sh > l1_grpo_launch.out 2>&1 &
+nohup bash l1/run_l1_grpo.sh > l1_grpo_launch.out 2>&1 &
 # smoke test: 2 training batches, 5 steps, console only
-NUM_TRAIN_BATCHES=2 SFT_EVAL_SAMPLES=2 LOGGER="['console']" EXPERIMENT_NAME=l1_grpo_smoke bash run_l1_grpo.sh trainer.total_training_steps=5
+NUM_TRAIN_BATCHES=2 SFT_EVAL_SAMPLES=2 LOGGER="['console']" EXPERIMENT_NAME=l1_grpo_smoke bash l1/run_l1_grpo.sh trainer.total_training_steps=5
 ```
 
 The launcher builds the data once per `DATA_DIR` (default `outputs/data/l1v1_seed<SEED>_batch<TRAIN_BATCH_SIZE>_prompt<MAX_PROMPT_LENGTH>_pools_v5`;
@@ -274,10 +276,10 @@ choose a new `SFT_REPLAY_DIR`; cached data remains pinned to its original revisi
 
 ```bash
 # Normal replay run, embedding server on another node
-EMBEDDING_NODE=node-1 bash run_l1_grpo.sh
+EMBEDDING_NODE=node-1 bash l1/run_l1_grpo.sh
 # Small smoke run; still covers every V3 task
 NUM_TRAIN_BATCHES=2 SFT_EVAL_SAMPLES=2 LOGGER="['console']" EXPERIMENT_NAME=l1_replay_smoke \
-  bash run_l1_grpo.sh trainer.total_training_steps=2 trainer.save_freq=2 trainer.test_freq=2
+  bash l1/run_l1_grpo.sh trainer.total_training_steps=2 trainer.save_freq=2 trainer.test_freq=2
 ```
 
 ## Following the reward
@@ -323,7 +325,7 @@ A run launched again resumes from its latest `global_step_<N>` (`trainer.resume_
 keep GPU memory, so run `ray stop --force` first (`nvidia-smi` should then show the GPUs empty). `watchdog.sh` does
 this unattended: every minute it restarts the embedding servers on `EMBEDDING_NODE` (each GPU of `EMBEDDING_GPUS`)
 when a `/health` fails, relaunches
-`run_l1_grpo.sh` (after `ray stop --force`) when neither it nor `verl.trainer.main_ppo` has run for two checks, and
+`l1/run_l1_grpo.sh` (after `ray stop --force`) when neither it nor `verl.trainer.main_ppo` has run for two checks, and
 exits when `train.log` shows `Training Progress: 100%`. It takes the launcher's environment and arguments, launches
 the run itself if it is not running, and is single-instance (a lock on `outputs/watchdog.lock`).
 

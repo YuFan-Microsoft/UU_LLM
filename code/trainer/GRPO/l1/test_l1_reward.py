@@ -428,6 +428,34 @@ class DualPoolRewardTest(unittest.TestCase):
                                                 "pools.parquet", tokenizer=self.scorer.tokenizer)
         self.assertTrue(all(invalid[name] is None for name in (*reward.STRUCTURE_SIGNALS, reward.NAME_SIGNAL)))
 
+    def test_interleaved_validation_language_pools_keep_embedding_cache(self):
+        pools_by_id = {
+            "val-en": {"past_actions": ["P0"], "future_actions": ["F0", "G0"]},
+            "val-ja": {"past_actions": ["P1"], "future_actions": ["F1", "G1"]},
+            "train-000000": {"past_actions": ["P2"], "future_actions": ["F2", "G2"]},
+        }
+        state = {"reward_fn": self.scorer, "batch_id": None}
+        with patch.object(verl_reward, "_state", state), \
+                patch.object(verl_reward, "load_pools", side_effect=lambda _, bid: pools_by_id[bid]) as loader:
+            before_clears = self.embedder.clear_count
+            # Interleaved val-en -> val-ja -> val-en must clear only once (entering val) and load each pool once.
+            for bid, past_a, fut_a in (("val-en", "P0", "F0"), ("val-ja", "P1", "F1"), ("val-en", "P0", "F0")):
+                verl_reward.compute_score("user_profile_l1", answer(1), [fut_a],
+                                          {"batch_id": bid, "content": content([past_a]),
+                                           "past_freq": [1], "future_freq": [1]},
+                                          "pools.parquet", tokenizer=self.scorer.tokenizer)
+            self.assertEqual(loader.call_count, 2)
+            self.assertEqual(self.embedder.clear_count, before_clears + 1)
+            self.assertEqual(self.embedder.computed.count((False, "P0")), 1)
+            self.assertEqual(self.embedder.computed.count((False, "P1")), 1)
+            # Switching back to a training batch clears the validation cache and drops val_pools.
+            verl_reward.compute_score("user_profile_l1", answer(1), ["F2"],
+                                      {"batch_id": "train-000000", "content": content(["P2"]),
+                                       "past_freq": [1], "future_freq": [1]},
+                                      "pools.parquet", tokenizer=self.scorer.tokenizer)
+            self.assertEqual(self.embedder.clear_count, before_clears + 2)
+            self.assertEqual(state["val_pools"], {})
+
     def test_structure_signals_average_within_the_answer(self):
         self.scorer.tokenizer = fake_tokenizer({"I0": 2, "I1": 4, "a": 1, "b": 2, "c": 3})
         output = {"interests": [
@@ -541,6 +569,9 @@ class TokenLimitRewardTest(unittest.TestCase):
             "Fitness + Nutrition": ["interest_name_joins_concepts"],
             "Food AND Drink": ["interest_name_joins_concepts"],
             "Movies/TV": ["interest_name_joins_concepts"],
+            "TV/Movies": ["interest_name_joins_concepts"],
+            "AI / ML": ["interest_name_joins_concepts"],
+            "AI/ML/DL": ["interest_name_joins_concepts"],
             "Movies, TV": ["interest_name_joins_concepts"],
             "Movies，TV": ["interest_name_joins_concepts"],
             "Movies&TV": ["interest_name_joins_concepts"],
@@ -549,6 +580,8 @@ class TokenLimitRewardTest(unittest.TestCase):
             "Inteligencia artificial": ["interest_name_not_title_case"],
             "学术出版": ["interest_name_not_title_case"],
             "R&B": [], "M&A": [], "D&D": [], "AT&T": [], "C++": [], "Disney+": [], "iPhone": [], "K-pop": [],
+            "UI/UX Design": [], "AI/ML Engineering": [], "CI/CD Pipelines": [], "B2B/B2C Sales": [], "A/B Testing": [],
+            "TCP/IP Networking": [],
             "3D Printing": [],
             "History of Art": [], "Cooking with Kids": [], "Crafts": [],
         }
@@ -761,7 +794,7 @@ class PoolPreparationTest(unittest.TestCase):
                    "DATA_DIR": str(data), "OUTPUT_DIR": str(root / "output"), "LOGGER": "['console']",
                    "TRAIN_BATCH_SIZE": "64", "MAX_PROMPT_LENGTH": "17408", "MAX_RESPONSE_LENGTH": "8192",
                    "SFT_REPLAY": "1", "SFT_MAX_SEQ_LENGTH": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-            launcher = Path(prepare_data.__file__).resolve().parents[1] / "run_l1_grpo.sh"
+            launcher = Path(prepare_data.__file__).resolve().parent / "run_l1_grpo.sh"
             return subprocess.run(["bash", str(launcher)], env=env, capture_output=True, text=True, timeout=30)
 
     def test_launcher_rejects_old_cache_before_other_preparation(self):
@@ -1023,7 +1056,7 @@ class EmbeddingClientTest(unittest.TestCase):
 
 class CaseStudyTest(unittest.TestCase):
     def test_score_requires_generation_checkpoint(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         argv = ["layer1_sampling.py", "score", "--output_dir", "synthetic"]
         with patch.object(sys, "argv", argv), patch.object(sys, "stderr"):
@@ -1034,7 +1067,7 @@ class CaseStudyTest(unittest.TestCase):
             self.assertEqual(layer1_sampling.parse_args().checkpoint, "generation-checkpoint")
 
     def test_score_reports_both_sides(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1070,7 +1103,7 @@ class CaseStudyTest(unittest.TestCase):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         extra = {"index": 0, "user_id": "u0", "content": content(["P0", "P1"]), "prompt_tokens": 2,
                  "signals_dropped": 0, "future": [{"date": "2026-10-10", "source": "Bing", "action": "F0"}],
@@ -1092,7 +1125,7 @@ class CaseStudyTest(unittest.TestCase):
             layer1_sampling.action_freqs({**row, "future": [{"action": "F0"}]})
 
     def test_trend_reads_old_and_new_dumps(self):
-        from case_study import layer1_sampling
+        from l1.case_study import layer1_sampling
 
         base = {"input": "synthetic prompt", "output": "synthetic answer", "score": 0.5,
                 "json_valid": 1, "rule_pass": 1, "n_interests": 1,
@@ -1120,7 +1153,7 @@ class Layer1InferenceTest(unittest.TestCase):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        from case_study import layer1_inference
+        from l1.case_study import layer1_inference
 
         def behaviors(actions, date):
             return [{"date": date, "source": "Bing", "action": action, "detailed_source": ""} for action in actions]
@@ -1142,7 +1175,7 @@ class Layer1InferenceTest(unittest.TestCase):
             self.assertEqual([behavior["action"] for behavior in prompt["future"]], [f"F{index}"])
 
     def test_report_checks_rules_without_embeddings(self):
-        from case_study import layer1_inference
+        from l1.case_study import layer1_inference
 
         with TemporaryDirectory() as directory:
             root = Path(directory)

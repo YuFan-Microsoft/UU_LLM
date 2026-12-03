@@ -16,9 +16,10 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$HERE"
+GRPO_DIR="$(cd "$HERE/.." && pwd)"
+cd "$GRPO_DIR"
 # Prefer vendored verl.
-export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$GRPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 export L1_REWARD_NUM_THREADS=${L1_REWARD_NUM_THREADS:-8}
 # Unbuffered, so $OUTPUT_DIR/train.log (live-synced to the W&B run's Files tab) follows the run.
 export PYTHONUNBUFFERED=1
@@ -34,7 +35,7 @@ REPLAY_SUFFIX=""
 [ "$SFT_REPLAY" = 0 ] || REPLAY_SUFFIX="_replay"
 EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")$REPLAY_SUFFIX}
 PROJECT_NAME=${PROJECT_NAME:-MAI_Profile_SLM_V3_RL}
-OUTPUT_DIR=${OUTPUT_DIR:-$HERE/outputs/$EXPERIMENT_NAME}
+OUTPUT_DIR=${OUTPUT_DIR:-$GRPO_DIR/outputs/$EXPERIMENT_NAME}
 TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
 N=${N:-16}
 SEED=${SEED:-0}
@@ -54,14 +55,14 @@ if [ "$PPO_MAX_TOKEN_LEN_PER_GPU" -lt $((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH
        "($((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH)))" >&2
   exit 1
 fi
-DATA_DIR=${DATA_DIR:-$HERE/outputs/data/l1v1_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5}
+DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5}
 EMBEDDING_MODEL=${EMBEDDING_MODEL:-/yufan/open_source_models/Embedding_Model/Qwen3-Embedding-8B}
 LOGGER=${LOGGER:-"['console','wandb']"}
 
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"  # absolute: the Ray TaskRunner opens $OUTPUT_DIR/train.log from its own cwd
 
-UU_LLM="$(cd "$HERE/../../.." && pwd)"
+UU_LLM="$(cd "$GRPO_DIR/../../.." && pwd)"
 if [[ "$LOGGER" == *wandb* ]] && [ -z "${WANDB_API_KEY:-}" ]; then
   for WANDB_KEY_FILE in "$UU_LLM/wandb_key.txt" "$UU_LLM/../wandb_key.txt"; do
     if [ -s "$WANDB_KEY_FILE" ]; then
@@ -78,7 +79,7 @@ if [[ "$LOGGER" == *wandb* ]] && [ -z "${WANDB_API_KEY:-}" ]; then
 fi
 
 if [ ! -f "$DATA_DIR/train.parquet" ]; then
-  python3 l1/prepare_data.py --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
+  python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
     --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
     --max_prompt_length "$MAX_PROMPT_LENGTH"
 fi
@@ -111,9 +112,9 @@ if [ "$SFT_REPLAY" = 1 ]; then
     exit 1
   fi
   SFT_EVAL_SAMPLES=${SFT_EVAL_SAMPLES:-500}
-  SFT_REPLAY_DIR=${SFT_REPLAY_DIR:-$HERE/outputs/data/sft_v2_$(basename "$CHECKPOINT")_seq${SFT_MAX_SEQ_LENGTH}_test${SFT_EVAL_SAMPLES}}
+  SFT_REPLAY_DIR=${SFT_REPLAY_DIR:-$GRPO_DIR/outputs/data/sft_v2_$(basename "$CHECKPOINT")_seq${SFT_MAX_SEQ_LENGTH}_test${SFT_EVAL_SAMPLES}}
   if [ ! -f "$SFT_REPLAY_DIR/meta.json" ]; then
-    python3 l1/sft_replay.py --output_dir "$SFT_REPLAY_DIR" --tokenizer "$CHECKPOINT" \
+    python3 "$HERE/sft_replay.py" --output_dir "$SFT_REPLAY_DIR" --tokenizer "$CHECKPOINT" \
       --revision "${SFT_DATA_REVISION:-main}" --max_seq_length "$SFT_MAX_SEQ_LENGTH" --test_samples "$SFT_EVAL_SAMPLES"
   fi
   python3 - "$SFT_REPLAY_DIR/meta.json" "$CHECKPOINT" "$SFT_MAX_SEQ_LENGTH" "$SFT_EVAL_SAMPLES" <<'EOF'
@@ -189,7 +190,7 @@ if [[ "$LOGGER" == *wandb* ]]; then
   # A given WANDB_RUN_ID (a run to resume, DISTRIBUTED_TRAINING_GUIDE.md) is kept; a new id starts with a letter, so
   # Hydra keeps it a string.
   WANDB_RUN_ID=${WANDB_RUN_ID:-r$(python3 -c "import secrets; print(secrets.token_hex(6))")}
-  python3 "$HERE/log_to_wandb.py" --run_id "$WANDB_RUN_ID" --project "$PROJECT_NAME" --log "$OUTPUT_DIR/train.log" \
+  python3 "$GRPO_DIR/log_to_wandb.py" --run_id "$WANDB_RUN_ID" --project "$PROJECT_NAME" --log "$OUTPUT_DIR/train.log" \
     --parent_pid $$ > /dev/null 2> "$OUTPUT_DIR/log_to_wandb.err" &
   WANDB_ARGS=("+trainer.wandb_run_id=$WANDB_RUN_ID")
 fi
@@ -236,7 +237,7 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.val_kwargs.temperature=1.0 \
     actor_rollout_ref.rollout.val_kwargs.top_p=1.0 \
     reward.num_workers="${REWARD_NUM_WORKERS:-8}" \
-    reward.custom_reward_function.path="$HERE/l1/verl_reward.py" \
+    reward.custom_reward_function.path="$HERE/verl_reward.py" \
     reward.custom_reward_function.name=compute_score \
     +reward.custom_reward_function.reward_kwargs.pool_file="$DATA_DIR/pools.parquet" \
     +reward.custom_reward_function.reward_kwargs.embedding_url="'$EMBEDDING_URL'" \

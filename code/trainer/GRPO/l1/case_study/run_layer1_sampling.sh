@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-# The Layer-1 GRPO starting point: the VFinal F16A unified SFT model, Qwen3.5-4B (as ../l1/rl_data.py DEFAULT_CHECKPOINT).
+# The Layer-1 GRPO starting point: the VFinal F16A unified SFT model, Qwen3.5-4B (as ../rl_data.py DEFAULT_CHECKPOINT).
 DEFAULT_CHECKPOINT=/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT
 CHECKPOINT=${1:-${CHECKPOINT:-$DEFAULT_CHECKPOINT}}
 NAME=$(basename "$CHECKPOINT")
