@@ -66,9 +66,13 @@ if [ "$PPO_MAX_TOKEN_LEN_PER_GPU" -lt $((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH
   exit 1
 fi
 
-L1_DATA_DIR=${L1_DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${L1_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5}
-L2_DATA_DIR=${L2_DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v2}
-JOINT_DATA_DIR=${JOINT_DATA_DIR:-$GRPO_DIR/outputs/data/l1_l2_seed${SEED}_b${L1_BATCH_SIZE}x${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1}
+STEP_SUFFIX=""
+[ "$NUM_STEPS" = 0 ] || STEP_SUFFIX="_steps${NUM_STEPS}"
+VAL_SUFFIX=""
+[ "$NUM_VAL" = 64 ] || VAL_SUFFIX="_val${NUM_VAL}"
+L1_DATA_DIR=${L1_DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${L1_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5${STEP_SUFFIX}${VAL_SUFFIX}}
+L2_DATA_DIR=${L2_DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v2${STEP_SUFFIX}${VAL_SUFFIX}}
+JOINT_DATA_DIR=${JOINT_DATA_DIR:-$GRPO_DIR/outputs/data/l1_l2_seed${SEED}_b${L1_BATCH_SIZE}x${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1${STEP_SUFFIX}${VAL_SUFFIX}}
 EMBEDDING_MODEL=${EMBEDDING_MODEL:-/yufan/open_source_models/Embedding_Model/Qwen3-Embedding-8B}
 LOGGER=${LOGGER:-"['console','wandb']"}
 
