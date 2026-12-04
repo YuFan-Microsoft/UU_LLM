@@ -84,9 +84,10 @@ def read_jsonl(path: Path) -> list[dict]:
 def normalize_lang(value: str | None) -> str:
     if not isinstance(value, str):
         return ""
-    key = value.strip().lower().replace("_", "-")
+    key = value.strip().lower()
     if key.startswith("__label__"):
         key = key[len("__label__"):]
+    key = key.replace("_", "-")
     return LANG_ALIASES.get(key, key)
 
 

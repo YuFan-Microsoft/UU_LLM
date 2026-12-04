@@ -16,6 +16,12 @@ import layer2  # noqa: E402
 
 
 class LanguageAndSelectionTests(unittest.TestCase):
+    def test_normalize_lang_strips_fasttext_prefix(self):
+        self.assertEqual(cs.normalize_lang("__label__zh"), "zh")
+        self.assertEqual(cs.normalize_lang("__label__ja"), "ja")
+        self.assertEqual(cs.normalize_lang("__label__zh_CN"), "zh")
+        self.assertEqual(cs.normalize_lang("zh-Hant"), "zh")
+
     def test_script_language_distinguishes_zh_ja_en(self):
         zh_actions = ["北京周末亲子游攻略", "小米汽车SU7价格配置", "上海外滩美食推荐", "Python 异步编程教程"]
         ja_actions = ["東京ラーメンおすすめランキング", "京都の紅葉スポット2025", "任天堂スイッチ新作ゲーム", "新幹線チケット予約"]
