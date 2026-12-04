@@ -4,7 +4,7 @@ Inspect how a single checkpoint performs **continuous multi-month Layer-1 -> Lay
 `yufan/user_profile_dataset` (`Eval_Dataset_User_Past_Behavior`), and review both the week-by-week merge trajectory and
 the final user profile in a self-contained `report.html`.
 
-By default, `prepare` filters to **Chinese (`zh`) and Japanese (`ja`)** users with at least 2 active weekly windows,
+By default, `prepare` filters to **Chinese (`zh`) and English (`en`)** users with at least 2 active weekly windows,
 round-robin balances across the selected languages, and takes the **top `K` users** (default `20`).
 
 ## Usage
@@ -12,7 +12,7 @@ round-robin balances across the selected languages, and takes the **top `K` user
 ```bash
 cd UU_LLM/code/trainer/GRPO/l1_l2/case_study
 
-# 1. Default: top 20 zh+ja users (10 zh + 10 ja), multi-week L1->L2 inference -> report.html
+# 1. Default: top 20 zh+en users (10 zh + 10 en), multi-week L1->L2 inference -> report.html
 sh run_l1_l2_case_study.sh /path/to/checkpoint
 
 # 2. Specify top K users (either 2nd positional arg or TOP_K env var)
@@ -21,12 +21,12 @@ TOP_K=10 sh run_l1_l2_case_study.sh /path/to/checkpoint
 
 # 3. Customize language filter, ordering, or minimum active windows
 LANGUAGE=zh TOP_K=30 sh run_l1_l2_case_study.sh /path/to/checkpoint
-LANGUAGE=zh,ja ORDER=longest TOP_K=20 MIN_WINDOWS=4 sh run_l1_l2_case_study.sh /path/to/checkpoint
+LANGUAGE=zh,en ORDER=longest TOP_K=20 MIN_WINDOWS=4 sh run_l1_l2_case_study.sh /path/to/checkpoint
 LANGUAGE=all TOP_K=30 sh run_l1_l2_case_study.sh /path/to/checkpoint
 DATA_DIR=/local/path/to/Eval_Dataset_User_Past_Behavior sh run_l1_l2_case_study.sh /path/to/checkpoint
 
 # 4. Rebuild summary.json and report.html offline from an existing trajectories.jsonl (no GPU needed)
-python3 l1_l2_inference.py report --output_dir outputs/l1_l2_case_study_<name>_zh_ja_top20
+python3 l1_l2_inference.py report --output_dir outputs/l1_l2_case_study_<name>_zh_en_top20
 ```
 
 `prepare` is skipped when `<output_dir>/users.jsonl` already exists, so rerunning on the same `OUTPUT_DIR` keeps the

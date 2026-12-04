@@ -5,7 +5,7 @@ Runs sequential Layer-1 -> Layer-2 -> postmerge across each user's multi-month h
 checkpoint, scores every step with code/inference/user_profile_rules.py, and builds a self-contained HTML report to
 inspect continuous merging quality and the final user profile.
 
-    prepare   filter Eval_Dataset_User_Past_Behavior by language (default zh,ja) and select --top_k users -> users.jsonl
+    prepare   filter Eval_Dataset_User_Past_Behavior by language (default zh,en) and select --top_k users -> users.jsonl
     rollout   vLLM multi-GPU sequential L1 -> L2 -> postmerge per user -> trajectories.jsonl, then report
     report    L1/L2 rule checks + merge trajectory & final profile diagnostics -> summary.json, report.html
 """
@@ -169,10 +169,24 @@ def try_load_fasttext():
     return fasttext.load_model(str(model_path))
 
 
+def script_latin_en_fallback(actions: list[str]) -> str | None:
+    """Fallback used only when fastText is unavailable: classify predominantly ASCII Latin actions as 'en'."""
+    latin = non_ascii_alpha = 0
+    for text in actions:
+        for ch in text:
+            if ("a" <= ch <= "z") or ("A" <= ch <= "Z"):
+                latin += 1
+            elif ch.isalpha():
+                non_ascii_alpha += 1
+    if latin >= 12 and non_ascii_alpha / max(latin + non_ascii_alpha, 1) < 0.05:
+        return "en"
+    return None
+
+
 def detect_user_language(actions: list[str], fasttext_model=None, cjk_only: bool = False) -> str:
     """Detect the dominant language code for a user's actions.
 
-    When cjk_only is True (e.g. default zh,ja filter), non-CJK users are rejected immediately via Unicode script stats
+    When cjk_only is True (e.g. zh,ja filter), non-CJK users are rejected immediately via Unicode script stats
     before running fastText, making full-dataset parquet scans orders of magnitude faster.
     """
     if not actions:
@@ -182,7 +196,7 @@ def detect_user_language(actions: list[str], fasttext_model=None, cjk_only: bool
         return "other"
 
     if fasttext_model is None:
-        return script_lang or "unknown"
+        return script_lang or script_latin_en_fallback(actions) or "unknown"
 
     labels, probs = fasttext_model.predict(actions, k=1)
     votes: Counter[str] = Counter()
@@ -363,7 +377,8 @@ def prepare(args: argparse.Namespace) -> None:
     cjk_only = bool(target_languages) and set(target_languages).issubset({"zh", "ja"})
     fasttext_model = try_load_fasttext()
     if not cjk_only and target_languages and fasttext_model is None:
-        print("Warning: fasttext / models/lid.176.bin unavailable; only zh/ja script detection is active.", flush=True)
+        print("Warning: fasttext / models/lid.176.bin unavailable; using Unicode script fallback "
+              "(install fasttext for accurate non-CJK language detection).", flush=True)
 
     paths = resolve_source_files(args.data_dir)
     canonical_sources = {source.lower(): source for source in SOURCE_RANK}
@@ -1214,8 +1229,8 @@ def parse_args() -> argparse.Namespace:
     p = sub.add_parser("prepare", parents=[common], help=f"Select top-K users from {HF_SUBSET}")
     p.add_argument("--data_dir", type=Path,
                    help=f"Optional local folder holding {HF_SUBSET}/*.parquet or *.jsonl (default: {DEFAULT_DATA_DIR})")
-    p.add_argument("--language", default="zh,ja",
-                   help="Comma-separated language filter (default: 'zh,ja'; pass '' or 'all' for no filter)")
+    p.add_argument("--language", default="zh,en",
+                   help="Comma-separated language filter (default: 'zh,en'; pass '' or 'all' for no filter)")
     p.add_argument("--top_k", type=int, default=20,
                    help="Number of users to keep (default: 20; 0 = all matching users)")
     p.add_argument("--min_windows", type=int, default=2,

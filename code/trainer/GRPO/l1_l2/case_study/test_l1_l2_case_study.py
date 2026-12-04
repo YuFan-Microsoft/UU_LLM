@@ -30,24 +30,25 @@ class LanguageAndSelectionTests(unittest.TestCase):
         self.assertEqual(cs.detect_user_language(zh_actions, fasttext_model=None, cjk_only=True), "zh")
         self.assertEqual(cs.detect_user_language(ja_actions, fasttext_model=None, cjk_only=True), "ja")
         self.assertEqual(cs.detect_user_language(en_actions, fasttext_model=None, cjk_only=True), "other")
+        self.assertEqual(cs.detect_user_language(en_actions, fasttext_model=None, cjk_only=False), "en")
 
-    def test_select_top_k_balances_zh_and_ja(self):
+    def test_select_top_k_balances_zh_and_en(self):
         candidates = [
             {"user_id": f"zh_{i}", "language": "zh", "n_active_windows": 4, "span_days": 40} for i in range(10)
         ] + [
-            {"user_id": f"ja_{i}", "language": "ja", "n_active_windows": 6, "span_days": 60} for i in range(10)
+            {"user_id": f"en_{i}", "language": "en", "n_active_windows": 6, "span_days": 60} for i in range(10)
         ]
-        selected = cs.select_top_k(candidates, top_k=6, target_languages=["zh", "ja"], order="seeded", seed=0)
+        selected = cs.select_top_k(candidates, top_k=6, target_languages=["zh", "en"], order="seeded", seed=0)
         self.assertEqual(len(selected), 6)
         langs = [u["language"] for u in selected]
         self.assertEqual(langs.count("zh"), 3)
-        self.assertEqual(langs.count("ja"), 3)
+        self.assertEqual(langs.count("en"), 3)
 
         # If one language has fewer than top_k/2 users, the remaining slots fill from the other language.
         skewed = candidates[:10] + candidates[10:11]
-        selected_skewed = cs.select_top_k(skewed, top_k=6, target_languages=["zh", "ja"], order="userid")
+        selected_skewed = cs.select_top_k(skewed, top_k=6, target_languages=["zh", "en"], order="userid")
         self.assertEqual(len(selected_skewed), 6)
-        self.assertEqual([u["language"] for u in selected_skewed].count("ja"), 1)
+        self.assertEqual([u["language"] for u in selected_skewed].count("en"), 1)
         self.assertEqual([u["language"] for u in selected_skewed].count("zh"), 5)
 
     def test_prepare_filters_language_min_windows_and_top_k(self):
@@ -67,7 +68,7 @@ class LanguageAndSelectionTests(unittest.TestCase):
                         {"source": "MSN", "action": "半程马拉松配速训练计划", "date": "2025-03-01"},
                     ],
                 },
-                # ja user with 2 active weeks -> kept
+                # ja user with 2 active weeks -> filtered by language=zh,en
                 {
                     "userid": "u_ja_1",
                     "past_behavior": [
@@ -83,7 +84,7 @@ class LanguageAndSelectionTests(unittest.TestCase):
                         {"source": "Bing", "action": "西湖附近酒店预订推荐", "date": "2025-02-04"},
                     ],
                 },
-                # en user with 2 active weeks -> filtered by language=zh,ja
+                # en user with 2 active weeks -> kept
                 {
                     "userid": "u_en_1",
                     "past_behavior": [
@@ -97,7 +98,7 @@ class LanguageAndSelectionTests(unittest.TestCase):
             args = argparse.Namespace(
                 output_dir=out_dir,
                 data_dir=data_dir,
-                language="zh,ja",
+                language="zh,en",
                 top_k=2,
                 min_windows=2,
                 window_days=7,
@@ -107,11 +108,11 @@ class LanguageAndSelectionTests(unittest.TestCase):
             )
             cs.prepare(args)
             users = cs.read_jsonl(out_dir / "users.jsonl")
-            self.assertEqual({u["user_id"] for u in users}, {"u_zh_1", "u_ja_1"})
+            self.assertEqual({u["user_id"] for u in users}, {"u_zh_1", "u_en_1"})
             by_id = {u["user_id"]: u for u in users}
             self.assertEqual(by_id["u_zh_1"]["language"], "zh")
             self.assertEqual(by_id["u_zh_1"]["n_active_windows"], 3)
-            self.assertEqual(by_id["u_ja_1"]["language"], "ja")
+            self.assertEqual(by_id["u_en_1"]["language"], "en")
             # Confirm UET was canonicalized to Uet.
             self.assertIn("Uet", {b["source"] for b in by_id["u_zh_1"]["past_behaviors"]})
 

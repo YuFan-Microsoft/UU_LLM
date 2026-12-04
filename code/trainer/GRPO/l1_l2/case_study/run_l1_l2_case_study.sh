@@ -1,11 +1,11 @@
 #!/bin/bash
 # Joint Layer-1 + Layer-2 multi-month trajectory case study on Eval_Dataset_User_Past_Behavior:
-#   prepare (default: zh,ja, top K users) -> sequential L1 -> L2 -> postmerge vLLM rollout -> report.html
+#   prepare (default: zh,en, top K users) -> sequential L1 -> L2 -> postmerge vLLM rollout -> report.html
 # Usage:
 #   sh run_l1_l2_case_study.sh [checkpoint_dir] [top_k]
 #   (default checkpoint: DEFAULT_CHECKPOINT below; GRPO checkpoint is .../global_step_<N>/actor/huggingface)
 # Optional env vars:
-#   TOP_K=20 (0 = all matching users), LANGUAGE=zh,ja ("" or "all" = all languages),
+#   TOP_K=20 (0 = all matching users), LANGUAGE=zh,en ("" or "all" = all languages),
 #   MIN_WINDOWS=2 (minimum active weekly windows per user), ORDER=seeded (seeded | longest | userid),
 #   WINDOW_DAYS=7, TEMPERATURE=0.6, TOP_P=0.8, MAX_RETRIES=2, SEED=0, ENGINE_PRESET=best,
 #   DATA_DIR="", OUTPUT_DIR="", HF_TOKEN, CUDA_VISIBLE_DEVICES.
@@ -24,7 +24,7 @@ if [ "$NAME" = huggingface ]; then  # GRPO checkpoint: <experiment>/checkpoints/
   NAME=$(basename "$(dirname "$(dirname "$STEP_DIR")")")_$(basename "$STEP_DIR")
 fi
 
-LANGUAGE=${LANGUAGE-zh,ja}
+LANGUAGE=${LANGUAGE-zh,en}
 LANG_TAG=$(echo "${LANGUAGE:-all}" | tr ',' '_')
 MIN_WINDOWS=${MIN_WINDOWS:-2}
 WINDOW_DAYS=${WINDOW_DAYS:-7}
