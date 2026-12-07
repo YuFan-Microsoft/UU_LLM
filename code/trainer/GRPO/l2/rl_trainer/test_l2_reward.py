@@ -278,28 +278,74 @@ class TestL2GateRules(unittest.TestCase):
         self.assertEqual(full["merge_match_rate"], 1.0)
         self.assertEqual(full["add_match_rate"], 1.0)
 
-        # All-add collapse only matches the 1 ref add -> 1/3
+        # All-add collapse: merge_match=0.0, add_match=1.0 -> product = 0.0 (no free floor for all-add)
         collapsed = verl_reward.compute_score(
             "user_profile_l2",
             json.dumps({"decisions": [add_dec("Rock"), add_dec("Film News"), add_dec("Travel")]}),
             extra_info=extra,
         )
-        self.assertAlmostEqual(collapsed["score"], 1.0 / 3.0)
+        self.assertEqual(collapsed["score"], 0.0)
         self.assertEqual(collapsed["merge_ratio"], 0.0)
         self.assertEqual(collapsed["merge_match_rate"], 0.0)
         self.assertEqual(collapsed["add_match_rate"], 1.0)
 
-        # Merging into the wrong snapshot gets action_match (in L2Reward) but NOT exact match in score
+        # Merging into the wrong snapshot gets action_match (in L2Reward) but NOT exact match in score:
+        # merge_match=0.5, add_match=1.0 -> product = 0.5
         wrong_text = json.dumps({"decisions": [
             merge_dec("Rock", "Movies", "Movies & Rock"),
             merge_dec("Film News", "Movies", "Movies & Rock"),
             add_dec("Travel"),
         ]})
         wrong_target = verl_reward.compute_score("user_profile_l2", wrong_text, extra_info=extra)
-        self.assertAlmostEqual(wrong_target["score"], 2.0 / 3.0)
+        self.assertAlmostEqual(wrong_target["score"], 0.5)
         self.assertEqual(wrong_target["merge_match_rate"], 0.5)
         self.assertEqual(wrong_target["add_match_rate"], 1.0)
         self.assertEqual(self.scorer(prompt, wrong_text, extra_info=extra)["action_match_rate"], 1.0)
+
+        # Imbalanced add-heavy case (1 merge + 4 adds): all-add gets 0.0, partial add error scales product smoothly
+        imbalanced_prompt = make_prompt(
+            [{"interest_name": "Music"}],
+            [{"interest_name": "Rock"}, {"interest_name": "A1"}, {"interest_name": "A2"},
+             {"interest_name": "A3"}, {"interest_name": "A4"}],
+        )
+        imbalanced_refs = [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            *({"delta_interest_name": f"A{i}", "action": "add", "snapshot_interest_name": ""} for i in range(1, 5)),
+        ]
+        imbalanced_all_add = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [add_dec("Rock"), *(add_dec(f"A{i}") for i in range(1, 5))]}),
+            extra_info={"content": imbalanced_prompt, "ref_decisions": imbalanced_refs},
+        )
+        self.assertEqual(imbalanced_all_add["score"], 0.0)
+        imbalanced_partial = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [
+                merge_dec("Rock", "Music", "Music"),
+                merge_dec("A1", "Music", "Music"),
+                *(add_dec(f"A{i}") for i in range(2, 5)),
+            ]}),
+            extra_info={"content": imbalanced_prompt, "ref_decisions": imbalanced_refs},
+        )
+        self.assertAlmostEqual(imbalanced_partial["score"], 0.75)  # merge_match=1.0 * add_match=0.75
+
+        # Single action type present in ref_decisions (merge-only): falls back to that class's match rate
+        merge_only_prompt = make_prompt(
+            [{"interest_name": "Music"}, {"interest_name": "Movies"}],
+            [{"interest_name": "Rock"}, {"interest_name": "Film News"}],
+        )
+        merge_only_refs = [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            {"delta_interest_name": "Film News", "action": "merge", "snapshot_interest_name": "Movies"},
+        ]
+        merge_only = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [merge_dec("Rock", "Music", "Music"), add_dec("Film News")]}),
+            extra_info={"content": merge_only_prompt, "ref_decisions": merge_only_refs},
+        )
+        self.assertAlmostEqual(merge_only["score"], 0.5)
+        self.assertEqual(merge_only["merge_match_rate"], 0.5)
+        self.assertIsNone(merge_only["add_match_rate"])
 
         # Gate failure -> 0.0 and None ref match metrics
         broken = verl_reward.compute_score(

@@ -86,7 +86,7 @@ class TestJointRewardDispatch(unittest.TestCase):
             verl_reward.L2_SOURCE, all_add, [], extra, pool_file="pools.parquet", tokenizer=Mock()
         )
         self.assertEqual(set(res), {"score", *verl_reward.JOINT_METRIC_KEYS})
-        self.assertEqual(res["score"], 0.5)
+        self.assertEqual(res["score"], 0.0)
         self.assertEqual(res["rule_pass"], 1.0)
         self.assertEqual(res["merge_ratio"], 0.0)
         self.assertEqual(res["merge_match_rate"], 0.0)

@@ -16,9 +16,10 @@ from this gate.
 Continuous score hook:
   Once an answer passes the 0/1 gate, L2Reward.score_content(payload, output, extra_info) computes the reward in [0, 1]
   plus any optional diagnostic metrics.
-  - When extra_info["ref_decisions"] is present and non-empty (fixed SFT reference labels in HF), score_content returns the
-    per-delta exact decision match rate: an "add" matches "add", and a "merge" matches "merge" into the same normalized
-    snapshot_interest_name (merged_interest_name / actual_activity wording stay free under the 3-rule gate).
+  - When extra_info["ref_decisions"] is present and non-empty (fixed SFT reference labels in HF), score_content returns
+    merge_match_rate * add_match_rate (or whichever is present when only one action type appears in ref_decisions): an
+    "add" matches "add", and a "merge" matches "merge" into the same normalized snapshot_interest_name
+    (merged_interest_name / actual_activity wording stay free under the 3-rule gate).
   - When ref_decisions is absent or empty (gate-only mode), it falls back to returning (1.0, {}).
 """
 
@@ -216,7 +217,7 @@ def decision_diagnostics(payload: dict, output: dict | None, violations: list[st
 
 
 def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dict[str, float | None]]:
-    """Per-delta decision match rate against reference (action, snapshot_interest_name) labels.
+    """Product merge_match_rate * add_match_rate against reference (action, snapshot_interest_name) labels.
 
     Each ref item has {"delta_interest_name", "action", "snapshot_interest_name"} where snapshot_interest_name is ""
     for "add". Matches "add" <-> "add", and "merge" <-> "merge" into the same normalized snapshot_interest_name.
@@ -278,11 +279,17 @@ def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dic
         return 1.0, {name: None for name in REF_MATCH_SIGNALS}
 
     decision_match_rate = float(n_exact / n_total)
-    return decision_match_rate, {
+    merge_match_rate = float(n_merge_ok / n_ref_merge) if n_ref_merge else None
+    add_match_rate = float(n_add_ok / n_ref_add) if n_ref_add else None
+    if merge_match_rate is not None and add_match_rate is not None:
+        score = float(merge_match_rate * add_match_rate)
+    else:
+        score = float(merge_match_rate if merge_match_rate is not None else add_match_rate)
+    return score, {
         "decision_match_rate": decision_match_rate,
         "action_match_rate": float(n_action / n_total),
-        "merge_match_rate": float(n_merge_ok / n_ref_merge) if n_ref_merge else None,
-        "add_match_rate": float(n_add_ok / n_ref_add) if n_ref_add else None,
+        "merge_match_rate": merge_match_rate,
+        "add_match_rate": add_match_rate,
     }
 
 
