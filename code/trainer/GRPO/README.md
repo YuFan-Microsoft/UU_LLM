@@ -28,7 +28,7 @@ GRPO/
 ## Reward
 
 0 when the answer breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation, any `interest_name` or
-`topic` over its label token limit, an English `interest_name` breaking the naming rules below, cut at the response
+`topic` over its label token limit, total topics over `round(2.5 × signals^(2/3))` (~SFT P99), cut at the response
 length), else the mean of two signals, each in [0, 1],
 minus **a two-sided interest-count band penalty** (`interest_penalty`), never below 0:
 **0.01 per interest outside `[floor, cap]`** (`INTEREST_PENALTY`, `interest_band`), where
@@ -44,24 +44,12 @@ ceil(1.56 × signals^0.4)) kept counts compact through step 700 but left nothing
 gentle squared log penalty (`0.02 × ln(n / target)²`) was too flat near the target to stop counts from climbing; the
 penalty is therefore linear outside both ends of `[P10, P50]`. It never takes a rule-passing answer below a
 rule-breaking one's 0.
-The limit is per interest, by the language of the actions its topics cite (`user_profile_rules.detect_language`, the
-language rule's anchor): **at most 6 tokens** when English, **at most 10 tokens** otherwise (including mixed or
-untagged). It uses the **generation checkpoint's tokenizer**, with `add_special_tokens=False`, not the
-embedding tokenizer. Every name and every topic is checked. A violation sets `rule_pass=False` and the entire
-rollout's reward to 0 (`interest_name_too_long` / `topic_too_long`); retrieval diagnostics remain available for
-JSON-valid answers. `actual_activity` is not subject to this token limit.
-The `interest_name` of an English interest (English by the same language as the token limit) also follows two naming
-rules, each a violation that sets the reward to 0:
-- **E1, one concept per name** (`interest_name_joins_concepts`): no standalone `and` or `+` word (any case), no slash
-  or comma (`/`, `,`, or full-width `／`, `，`, `、`), and an `&` only inside an acronym, between two capitals (R&B, M&A,
-  D&D, AT&T pass; `Pets & Animals` and `Movies&TV` do not), so the joint cannot move to another separator. C++ and
-  Disney+ pass. Joined names are why names do not unify (Movies and Television, TV and
-  Movies, Film and Television); the rare true pairs rewrite to one concept (Arts and Crafts as Crafts, Track and Field
-  as Athletics).
-- **E2, Title Case** (`interest_name_not_title_case`): every word starting with a letter contains an uppercase letter,
-  except the minor words after the first (`MINOR_WORDS`: a, an, the, and, or, nor, but, of, in, on, at, to, for,
-  with, by, from, vs, via, as, per, into, over). iPhone, K-pop and 3D Printing pass; it also rejects foreign names
-  on English interests ("Inteligencia artificial", "学术出版").
+The limits are per interest, by the language of the actions its topics cite (`user_profile_rules.detect_language`, the
+language rule's anchor): **at most 6 / 10 tokens** for `interest_name` and **at most 10 / 16 tokens** for `topic`
+(English / any other, including mixed or untagged). It uses the **generation checkpoint's tokenizer**, with
+`add_special_tokens=False`, not the embedding tokenizer. Every name and every topic is checked. A violation sets
+`rule_pass=False` and the entire rollout's reward to 0 (`interest_name_too_long` / `topic_too_long`); retrieval
+diagnostics remain available for JSON-valid answers. `actual_activity` is not subject to this token limit.
 
 The vendored reward loader passes each
 worker's already-loaded generation tokenizer (including `model.tokenizer_path` overrides and node-local path
@@ -90,8 +78,9 @@ retrieves the user's next-week messenger action at rank 1, and citing such actio
   of the input actions on average, 0.67 at P25, unweighted).
 - `future_retrieval` (across the batch): every next-week action of every batch user (64 by default) is scored by its
   most similar topic of this answer; other users' answers play no part, their next-week actions are the
-  distractors. Of the top B, B being the number of this user's distinct next-week actions, the weight of this
-  user's actions over the weight of all of this user's next-week actions.
+  distractors. Of the top B_eff, B_eff = max(1, round(sum(target_weights))) (capped at the user's distinct next-week
+  actions), the weight of this user's actions over ideal, the weight sum of this user's B_eff heaviest next-week
+  actions.
 
 `past_assignment_unweighted` and `future_retrieval_unweighted` (every weight 1) are logged next to them as
 diagnostics, to tell how much of a change comes from ubiquitous actions.
@@ -284,18 +273,16 @@ NUM_TRAIN_BATCHES=2 SFT_EVAL_SAMPLES=2 LOGGER="['console']" EXPERIMENT_NAME=l1_r
 
 ## Following the reward
 
-Every validation logs only the mean over all validation answers of fifteen signals (W&B / console, set by
+Every validation logs only the mean over all validation answers of fourteen signals (W&B / console, set by
 `trainer.val_core_metrics` in the launcher): `val-core/user_profile_l1/<signal>` for `reward`, `n_interests`,
 `coverage` (diagnostic only), `past_assignment`, `future_retrieval`, their diagnostic
 `past_assignment_unweighted` / `future_retrieval_unweighted`, `json_valid`,
 `rule_pass`, and the diagnostic answer shape: `topics_per_interest`, `evidence_per_topic` (distinct idx),
 `citations_per_evidence` (topics citing each cited idx: 1 when no two topics cite the same action),
 `interest_name_tokens` and `topic_tokens` (generation-tokenizer tokens, as the label token limit counts them),
-each first averaged within an answer, over every interest and topic written, and skipped for answers without any;
-and `name_rule_pass` (the share of an answer's English interests whose name passes E1 and E2, skipped for answers
-without one), which should rise toward 1 over training.
+each first averaged within an answer, over every interest and topic written, and skipped for answers without any.
 Step 0 is the starting checkpoint, scored like `case_study/` scores it.
-Each training step logs the same fifteen means over its rollouts
+Each training step logs the same fourteen means over its rollouts
 (`trainer.train_core_metrics`): `train-core/user_profile_l1/<signal>`,
 `reward` being `critic/score/mean`;
 the `training/`, `num_turns/`, `timing_s/`, `timing_per_token_ms/` and `prompt_length/` metrics are not logged

@@ -262,9 +262,9 @@ if [[ "$LOGGER" == *wandb* ]]; then
 fi
 
 if [ "$L2_USE_REF_LABELS" = 1 ]; then
-  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','name_rule_pass','merge_ratio','merge_match_rate','add_match_rate']"
+  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio','merge_match_rate','add_match_rate']"
 else
-  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','name_rule_pass','merge_ratio']"
+  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio']"
 fi
 
 CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \

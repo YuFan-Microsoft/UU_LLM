@@ -9,13 +9,13 @@ Standalone multi-task GRPO pipeline that trains one policy jointly on **Layer 1*
   language pool plus `L2_BATCH_SIZE` (default `32`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 64`), interleaved proportionally
   (`L1, L2, L1, L2, ...`) and read with `data.shuffle=False` so L1's single-language candidate pool stays aligned.
 - **Per-task reward dispatch (`verl_reward.py`)**:
-  - `user_profile_l1` -> `l1/verl_reward.py` (L1 rules + E1/E2 + weighted `past_assignment` & `future_retrieval` -
+  - `user_profile_l1` -> `l1/verl_reward.py` (L1 rules + weighted `past_assignment` & `future_retrieval` -
     `interest_penalty`).
   - `user_profile_l2` -> `l2/rl_trainer/verl_reward.py` (3-rule gate + fixed SFT `ref_decisions` match rate from HF).
   - GRPO normalizes advantages per prompt across its `N` rollouts, so L1 and L2 rewards do not need manual scale
     balancing.
 - **Lean W&B metrics**: logs only core metrics per `data_source` (`reward`, `rule_pass`, `past_assignment`,
-  `future_retrieval`, `n_interests`, `name_rule_pass`, `merge_ratio`, `merge_match_rate`, `add_match_rate`).
+  `future_retrieval`, `n_interests`, `merge_ratio`, `merge_match_rate`, `add_match_rate`).
 
 ## Files
 

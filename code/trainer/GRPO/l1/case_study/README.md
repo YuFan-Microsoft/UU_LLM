@@ -17,8 +17,9 @@ data, or takes the answers a GRPO run generated at one validation step, and scor
 ## Reward (`../l1_reward.py`)
 
 The reward of one answer is 0 when it breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation,
-any `interest_name` or `topic` over its label token limit in generation-tokenizer tokens: 6 when the interest's cited
-actions are English, else 10; or cut at max_tokens), else the mean of two signals, each in [0, 1]. Token counts
+any `interest_name` or `topic` over its label token limit in generation-tokenizer tokens: 6 / 10 for `interest_name`
+and 10 / 16 for `topic` when the interest's cited actions are English / otherwise; total topics over
+`round(2.5 × signals^(2/3))`; or cut at max_tokens), else the mean of two signals, each in [0, 1]. Token counts
 exclude special tokens and apply to every name and topic;
 `actual_activity` has no such limit. Both signals use the same queries, one per topic written:
 `<interest name>: <topic>`, embedded with Qwen3-Embedding, and weigh every action by
@@ -31,8 +32,8 @@ long-tail action counts about 1 and a ubiquitous one (a messenger, an AI assista
   owned by its most similar topic (a tie counts if a citing topic is among the tied). Only the user's own topics
   compete, never other users' actions.
 - `future_retrieval`: every next-week action in the pool is scored by its most similar topic of the answer; of the
-  top B, B being the number of this user's distinct next-week actions, the weight of this user's actions over the
-  weight of all of them.
+  top B_eff, B_eff = max(1, round(sum(target_weights))) (capped at the user's distinct next-week actions), the weight
+  of this user's actions over ideal, the weight sum of this user's B_eff heaviest next-week actions.
 
 `past_assignment_unweighted` / `future_retrieval_unweighted` (every weight 1) are reported next to them, and
 `coverage` as the share of input indices cited by the answer; none of them is in the reward.
@@ -154,11 +155,11 @@ summary and, for the first `--report_prompts` prompts, the input signals and eve
 | --- | --- |
 | `reward` | The GRPO reward of `../l1_reward.py` (above) |
 | `json_valid` | Exactly the V3 Layer-1 schema `{"interests":[{"topics":[{"evidence","topic"}],"interest_name","actual_activity"}]}` with the right value types (no topic source, intent or content locale) |
-| `rule_pass` | The shared GRPO judgement: JSON-valid and no violation (`user_profile_rules.score_example`, `truncated`, `interest_name_too_long` / `topic_too_long` for any name or topic over its limit: 6 generation-tokenizer tokens for an English interest, else 10; `interest_name_joins_concepts` / `interest_name_not_title_case` for an English interest_name joining concepts (a standalone and / +, a slash or comma, an & outside an acronym) or not in Title Case) |
+| `rule_pass` | The shared GRPO judgement: JSON-valid and no violation (`user_profile_rules.score_example`, `truncated`, `interest_name_too_long` over 6 / 10 generation-tokenizer tokens for English / other, `topic_too_long` over 10 / 16, `too_many_topics` when total topics exceed `round(2.5 × signals^(2/3))`) |
 | `n_interests` | Number of interests written |
 | `coverage` | Share of the input indices cited by the answer (diagnostic only, not in the reward) |
 | `past_assignment` | The weight of this user's visible input actions owned (most similar topic, `<interest name>: <topic>`, among the answer's topics) by a topic citing them, over the larger of the weight of every citation (an action cited by k topics weighs k times) and 0.7 of the weight of the visible actions; weight 1 / (1 + action_freq / 100) (reward signal) |
-| `future_retrieval` | Of the pool's next-week actions ranked by their most similar topic, the weight of this user's actions in the top B (B = this user's distinct next-week actions) over the weight of all of them (reward signal) |
+| `future_retrieval` | Of the pool's next-week actions ranked by their most similar topic, the weight of this user's actions in the top B_eff (B_eff = max(1, round(sum(target_weights))), capped at distinct next-week actions) over ideal, the weight sum of the user's B_eff heaviest next-week actions (reward signal) |
 | `past_assignment_unweighted` / `future_retrieval_unweighted` | The same with every action weighing 1 (diagnostic only) |
 
 Content signals are 0 for an answer that is not JSON-valid; a JSON-valid answer that breaks a rule still gets them,

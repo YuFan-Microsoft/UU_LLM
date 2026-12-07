@@ -7,9 +7,10 @@
 # SFT_REPLAY=0 disables replay and extra SFT evaluation.
 # Reward: mean of past_assignment (visible actions owned by the topic citing them, within the user, over the
 # larger of every citation, an action cited by k topics counting k times, and 0.7 of the actions) and
-# future_retrieval (of the batch next-week actions, the top B by
-# the most similar topic, B = the user's next-week actions: the share that are the user's), every action weighted by
-# 1 / (1 + action_freq / 100) so ubiquitous actions count ~0; coverage and the unweighted signals are diagnostic.
+# future_retrieval (of the batch next-week actions, the top B_eff by
+# the most similar topic, B_eff = max(1, round(sum(target_weights))): the weight of this user's actions over
+# ideal, the weight sum of the user's B_eff heaviest next-week actions), every action weighted
+# by 1 / (1 + action_freq / 100) so ubiquitous actions count ~0; coverage and the unweighted signals are diagnostic.
 # Embeddings: EMBEDDING_URL (one server or several, comma-separated) / EMBEDDING_NODE (+ EMBEDDING_GPUS for one server
 # per GPU there); otherwise the last local GPU.
 # See README.md for configuration, metrics and resume behavior.
@@ -255,8 +256,8 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     trainer.save_freq="${SAVE_FREQ:-100}" \
     trainer.test_freq="${TEST_FREQ:-100}" \
     trainer.validation_data_dir="$OUTPUT_DIR/validation" \
-    +trainer.val_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens','name_rule_pass']" \
-    +trainer.train_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens','name_rule_pass']" \
+    +trainer.val_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens']" \
+    +trainer.train_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens']" \
     +trainer.drop_metric_prefixes="['training/','num_turns/','timing_s/','timing_per_token_ms/','prompt_length/']" \
     trainer.total_epochs=1 \
     "${SFT_ARGS[@]}" \

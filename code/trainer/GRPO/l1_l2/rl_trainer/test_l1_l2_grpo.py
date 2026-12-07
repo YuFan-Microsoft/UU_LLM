@@ -44,7 +44,6 @@ class TestJointRewardDispatch(unittest.TestCase):
             "past_assignment": 0.8,
             "future_retrieval": 0.7,
             "n_interests": 4.0,
-            "name_rule_pass": 1.0,
             "coverage": 0.9,  # non-core signal: intentionally dropped
         }
         tok = Mock()
@@ -64,7 +63,6 @@ class TestJointRewardDispatch(unittest.TestCase):
         self.assertEqual(res["past_assignment"], 0.8)
         self.assertEqual(res["future_retrieval"], 0.7)
         self.assertEqual(res["n_interests"], 4.0)
-        self.assertEqual(res["name_rule_pass"], 1.0)
         self.assertIsNone(res["merge_ratio"])
         self.assertIsNone(res["merge_match_rate"])
         self.assertIsNone(res["add_match_rate"])
@@ -96,7 +94,6 @@ class TestJointRewardDispatch(unittest.TestCase):
         self.assertIsNone(res["past_assignment"])
         self.assertIsNone(res["future_retrieval"])
         self.assertIsNone(res["n_interests"])
-        self.assertIsNone(res["name_rule_pass"])
 
         gate_only = verl_reward.compute_score(
             verl_reward.L2_SOURCE, all_add, [], extra, pool_file="pools.parquet", tokenizer=Mock(), l2_gate_only=True
