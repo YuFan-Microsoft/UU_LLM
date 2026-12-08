@@ -6,7 +6,7 @@
 #   CHECKPOINT=/path/to/ckpt bash run_l1_l2_grpo.sh [Hydra overrides]
 #
 # Defaults:
-#   32 L1 prompts + 32 L2 prompts = 64 prompts/step x 16 answers; SFT replay enabled (coef 0.1).
+#   64 L1 prompts + 64 L2 prompts = 128 prompts/step x 16 answers; SFT replay enabled (coef 0.1).
 #   L2 uses fixed SFT `ref_decisions` from HF (L2_USE_REF_LABELS=1); set L2_USE_REF_LABELS=0 for gate-only ablation.
 #   Embeddings for L1: EMBEDDING_URL / EMBEDDING_NODE (+ EMBEDDING_GPUS), else the last local GPU.
 #   Limits: context 25600 tokens, response 8192 tokens, prompt 17408 tokens.
@@ -34,8 +34,8 @@ if [[ "$L2_USE_REF_LABELS" != 0 && "$L2_USE_REF_LABELS" != 1 ]]; then
   exit 1
 fi
 
-L1_BATCH_SIZE=${L1_BATCH_SIZE:-32}
-L2_BATCH_SIZE=${L2_BATCH_SIZE:-32}
+L1_BATCH_SIZE=${L1_BATCH_SIZE:-64}
+L2_BATCH_SIZE=${L2_BATCH_SIZE:-64}
 TRAIN_BATCH_SIZE=$((L1_BATCH_SIZE + L2_BATCH_SIZE))
 N=${N:-16}
 SEED=${SEED:-0}

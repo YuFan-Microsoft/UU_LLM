@@ -106,8 +106,8 @@ def main() -> None:
     parser.add_argument("--l1_dir", type=Path, required=True, help="l1/prepare_data.py output directory")
     parser.add_argument("--l2_dir", type=Path, required=True, help="l2/rl_trainer/prepare_data.py output directory")
     parser.add_argument("--output_dir", type=Path, required=True)
-    parser.add_argument("--l1_batch", type=int, default=32, help="L1 prompts per joint training batch")
-    parser.add_argument("--l2_batch", type=int, default=32, help="L2 prompts per joint training batch")
+    parser.add_argument("--l1_batch", type=int, default=64, help="L1 prompts per joint training batch")
+    parser.add_argument("--l2_batch", type=int, default=64, help="L2 prompts per joint training batch")
     parser.add_argument("--num_steps", type=int, default=0, help="Joint training batches to write (0 = max available)")
     args = parser.parse_args()
 
