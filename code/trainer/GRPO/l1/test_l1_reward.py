@@ -183,7 +183,7 @@ class DualPoolRewardTest(unittest.TestCase):
     def score(self, count=1, evidence=None):
         return self.scorer(content(self.past), answer(count, evidence), None, self.future)
 
-    def test_two_signal_mean_minus_the_interest_count_penalty(self):
+    def test_two_signal_mean_minus_the_interest_and_topic_count_penalties(self):
         for count in (1, 3, 5, 9, 12, 18, 27):
             with self.subTest(count=count):
                 result = self.score(count)
@@ -193,10 +193,20 @@ class DualPoolRewardTest(unittest.TestCase):
                 self.assertAlmostEqual(result["past_assignment"], past)
                 # I<n> retrieves F<n>; the rest of the top 20 are other users' actions.
                 self.assertAlmostEqual(result["future_retrieval"], min(count, 20) / 20)
-                # 25 input signals: target ~4.92, free [P10, P50] band [3, 5], 0.01 per interest outside it.
-                penalty = reward.INTEREST_PENALTY * max(0, 3 - count, count - 5)
+                # 25 input signals: interest band [3, 5] (0.01/interest outside); topic cap 10 (0.005/topic above).
+                penalty = (reward.INTEREST_PENALTY * max(0, 3 - count, count - 5)
+                           + reward.TOPIC_PENALTY * max(0, count - 10))
                 self.assertAlmostEqual(result["reward"], max(0.0, (past + min(count, 20) / 20) / 2 - penalty))
                 self.assertTrue(0 <= result["reward"] <= 1)
+
+    def test_topic_cap_and_one_sided_linear_penalty_above_sft_mean(self):
+        self.assertEqual([reward.topic_cap(n) for n in (1, 5, 10, 20, 50, 100, 200)],
+                         [1, 3, 5, 9, 16, 25, 40])
+        # 100 signals: free up to 25 topics, 0.005 per topic above 25 (no lower-side penalty).
+        for count in (0, 1, 10, 25):
+            self.assertEqual(reward.topic_penalty(count, 100), 0.0)
+        self.assertAlmostEqual(reward.topic_penalty(26, 100), 0.005)
+        self.assertAlmostEqual(reward.topic_penalty(35, 100), 0.05)
 
     def test_interest_band_and_linear_penalty_outside_p10_to_p50(self):
         self.assertEqual([reward.interest_band(n) for n in (1, 5, 10, 20, 50, 100, 200)],
@@ -210,8 +220,10 @@ class DualPoolRewardTest(unittest.TestCase):
         self.assertAlmostEqual(reward.interest_penalty(11, 100), 0.01)
         self.assertAlmostEqual(reward.interest_penalty(14, 100), 0.04)
 
-    def test_a_far_off_interest_count_never_scores_below_a_rule_breaking_answer(self):
+    def test_a_far_off_count_never_scores_below_a_rule_breaking_answer(self):
         with patch.object(reward, "interest_penalty", return_value=5.0):
+            self.assertEqual(self.score(1)["reward"], reward.INVALID_REWARD)
+        with patch.object(reward, "topic_penalty", return_value=5.0):
             self.assertEqual(self.score(1)["reward"], reward.INVALID_REWARD)
 
     def test_future_retrieval_picks_the_users_actions_out_of_a_fixed_budget(self):
@@ -515,8 +527,9 @@ class TokenLimitRewardTest(unittest.TestCase):
         self.addCleanup(language.stop)
         self.addCleanup(language_check.stop)
         self.detect = patch.object(reward.user_profile_rules, "detect_language", return_value="en").start()
-        # These tests are about the rules; the interest-count penalty has its own tests in DualPoolRewardTest.
+        # These tests are about the rules; the count penalties have their own tests in DualPoolRewardTest.
         patch.object(reward, "interest_penalty", return_value=0.0).start()
+        patch.object(reward, "topic_penalty", return_value=0.0).start()
         self.addCleanup(patch.stopall)
         self.scorer = reward.L1Reward(embedder=FakeEmbedder(), tokenizer=fake_tokenizer())
         self.scorer.set_pools(["P0", "DP"], ["F0", "DF"])
@@ -527,7 +540,7 @@ class TokenLimitRewardTest(unittest.TestCase):
 
     def test_non_english_or_untagged_interests_allow_looser_token_limits(self):
         for language in ("zh-Hans", "es", "mix", None):
-            for label, violation, limit in (("I0", "interest_name_too_long", 10), ("topic", "topic_too_long", 16)):
+            for label, violation, limit in (("I0", "interest_name_too_long", 10), ("topic", "topic_too_long", 12)):
                 for count in (limit - 1, limit, limit + 1):
                     with self.subTest(language=language, label=label, tokens=count):
                         self.detect.return_value = language
@@ -540,9 +553,9 @@ class TokenLimitRewardTest(unittest.TestCase):
         self.detect.side_effect = lambda actions: "en" if actions == ["P0"] else "ja"
         output = json.loads(topics_answer([[("english", [0])], [("japanese", [1])]]))
         text = json.dumps(output)
-        self.scorer.tokenizer = fake_tokenizer({"english": 10, "japanese": 16})
+        self.scorer.tokenizer = fake_tokenizer({"english": 10, "japanese": 12})
         self.assertTrue(self.scorer(content(["P0", "DP"]), text, None, ["F0"])["rule_pass"])
-        self.scorer.tokenizer = fake_tokenizer({"english": 11, "japanese": 16})
+        self.scorer.tokenizer = fake_tokenizer({"english": 11, "japanese": 12})
         result = self.scorer(content(["P0", "DP"]), text, None, ["F0"])
         self.assertEqual(result["violations"], ["topic_too_long"])
         self.detect.assert_any_call(["P0"])

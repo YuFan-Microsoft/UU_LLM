@@ -18,8 +18,10 @@ data, or takes the answers a GRPO run generated at one validation step, and scor
 
 The reward of one answer is 0 when it breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation,
 any `interest_name` or `topic` over its label token limit in generation-tokenizer tokens: 6 / 10 for `interest_name`
-and 10 / 16 for `topic` when the interest's cited actions are English / otherwise; total topics over
-`round(2.5 × signals^(2/3))`; or cut at max_tokens), else the mean of two signals, each in [0, 1]. Token counts
+and 10 / 12 for `topic` when the interest's cited actions are English / otherwise; total topics over
+`round(2.5 × signals^(2/3))`; or cut at max_tokens), else the mean of two signals, each in [0, 1], minus
+`interest_penalty` (0.01 per interest outside `interest_band`) and `topic_penalty` (0.005 per topic above
+`round(1.175 × signals^(2/3))`), at least 0. Token counts
 exclude special tokens and apply to every name and topic;
 `actual_activity` has no such limit. Both signals use the same queries, one per topic written:
 `<interest name>: <topic>`, embedded with Qwen3-Embedding, and weigh every action by
@@ -155,7 +157,7 @@ summary and, for the first `--report_prompts` prompts, the input signals and eve
 | --- | --- |
 | `reward` | The GRPO reward of `../l1_reward.py` (above) |
 | `json_valid` | Exactly the V3 Layer-1 schema `{"interests":[{"topics":[{"evidence","topic"}],"interest_name","actual_activity"}]}` with the right value types (no topic source, intent or content locale) |
-| `rule_pass` | The shared GRPO judgement: JSON-valid and no violation (`user_profile_rules.score_example`, `truncated`, `interest_name_too_long` over 6 / 10 generation-tokenizer tokens for English / other, `topic_too_long` over 10 / 16, `too_many_topics` when total topics exceed `round(2.5 × signals^(2/3))`) |
+| `rule_pass` | The shared GRPO judgement: JSON-valid and no violation (`user_profile_rules.score_example`, `truncated`, `interest_name_too_long` over 6 / 10 generation-tokenizer tokens for English / other, `topic_too_long` over 10 / 12, `too_many_topics` when total topics exceed `round(2.5 × signals^(2/3))`) |
 | `n_interests` | Number of interests written |
 | `coverage` | Share of the input indices cited by the answer (diagnostic only, not in the reward) |
 | `past_assignment` | The weight of this user's visible input actions owned (most similar topic, `<interest name>: <topic>`, among the answer's topics) by a topic citing them, over the larger of the weight of every citation (an action cited by k topics weighs k times) and 0.7 of the weight of the visible actions; weight 1 / (1 + action_freq / 100) (reward signal) |

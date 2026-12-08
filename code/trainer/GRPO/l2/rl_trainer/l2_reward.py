@@ -9,9 +9,12 @@
                   into one snapshot may use a shared global name, and must all agree on the same merged_interest_name
                   (conflicting_merged_names); final profile has no duplicate names (add_name_matches_snapshot,
                   result_name_collides_snapshot, duplicate_result_name).
+  4. Name limit   When a tokenizer is provided, any newly-written merged_interest_name (not reusing the input
+                  snapshot_interest_name or delta_interest_name verbatim) must have at most 10 / 12 generation tokens
+                  (no special tokens) for English / other languages.
 
-Language and naming-style rules (umbrella names, token limits, concept joiners, Title Case) are intentionally omitted
-from this gate.
+Language and other naming-style rules (umbrella names, concept joiners, Title Case) are intentionally omitted from this
+gate.
 
 Continuous score hook:
   Once an answer passes the 0/1 gate, L2Reward.score_content(payload, output, extra_info) computes the reward in [0, 1]
@@ -26,7 +29,10 @@ Continuous score hook:
 from collections import Counter, defaultdict
 from pathlib import Path
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from transformers import PreTrainedTokenizerBase
 
 INFERENCE_DIR = Path(__file__).resolve().parents[4] / "inference"
 if str(INFERENCE_DIR) not in sys.path:
@@ -36,6 +42,10 @@ import user_profile_rules  # noqa: E402
 from utils import layer2_keys_valid, parse_json_object  # noqa: E402
 
 INVALID_REWARD = 0.0
+# Merged interest_name token limits: 10 for English, 12 for any other language (slightly looser than L1's 6 / 10
+# single-week interest_name limits so cross-week merges can summarize related interests without allowing bloated lists).
+MAX_MERGED_NAME_TOKENS_EN = 10
+MAX_MERGED_NAME_TOKENS_OTHER = 12
 DIAGNOSTIC_SIGNALS = (
     "n_snapshot",
     "n_delta",
@@ -68,8 +78,14 @@ def input_payload(content: str) -> dict:
     return payload
 
 
-def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tuple[dict, dict | None]:
-    """Run strictly the 3 Layer-2 gate rule groups (Format, Coverage, Consistency) on one model output."""
+def check_gate(
+    payload: dict,
+    text: str,
+    finish_reason: str | None = None,
+    tokenizer: "PreTrainedTokenizerBase | None" = None,
+    language: str | None = None,
+) -> tuple[dict, dict | None]:
+    """Run the Layer-2 gate rules (Format, Coverage, Consistency, and optional merged_interest_name token limit)."""
     output = parse_json_object(text)
     json_valid = output is not None and layer2_keys_valid(output)
     violations: set[str] = set()
@@ -99,6 +115,14 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
     merged_raw_names_by_snapshot: dict[str, set[str]] = defaultdict(set)
     merges_by_snapshot: dict[str, list[tuple[str, str]]] = defaultdict(list)
     added_names: list[str] = []
+    name_limit = (
+        MAX_MERGED_NAME_TOKENS_EN
+        if isinstance(language, str) and language.strip().lower() == "en"
+        else MAX_MERGED_NAME_TOKENS_OTHER
+    )
+    input_names = {
+        name.strip().casefold() for name in (*snapshot_names, *delta_names) if isinstance(name, str)
+    }
 
     for decision in decisions:
         action = decision.get("action") if isinstance(decision, dict) else None
@@ -133,6 +157,12 @@ def check_gate(payload: dict, text: str, finish_reason: str | None = None) -> tu
                 merges_by_snapshot[norm_snapshot].append(
                     (user_profile_rules.normalize_name(delta_name), result_name)
                 )
+            if tokenizer is not None and isinstance(raw_merged_name, str) and result_name:
+                if (
+                    raw_merged_name.strip().casefold() not in input_names
+                    and len(tokenizer.encode(raw_merged_name.strip(), add_special_tokens=False)) > name_limit
+                ):
+                    violations.add("merged_interest_name_too_long")
         else:
             result_name = user_profile_rules.normalize_name(delta_name)
             if result_name in snapshot_normalized:
@@ -294,10 +324,11 @@ def score_ref_match(output: dict, ref_decisions: list[dict]) -> tuple[float, dic
 
 
 class L2Reward:
-    """Layer-2 GRPO reward: 3-rule 0/1 gate + pluggable score_content hook."""
+    """Layer-2 GRPO reward: 0/1 gate + pluggable score_content hook."""
 
-    def __init__(self, gate_only: bool = False):
+    def __init__(self, gate_only: bool = False, tokenizer: "PreTrainedTokenizerBase | None" = None):
         self.gate_only = bool(gate_only)
+        self.tokenizer = tokenizer
 
     def score_content(
         self,
@@ -325,7 +356,8 @@ class L2Reward:
         extra_info: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload = input_payload(content)
-        rules, output = check_gate(payload, text, finish_reason)
+        language = (extra_info or {}).get("language")
+        rules, output = check_gate(payload, text, finish_reason, tokenizer=self.tokenizer, language=language)
         diagnostics = decision_diagnostics(payload, output, rules["violations"])
         extra_metrics: dict[str, float | None] = {name: None for name in REF_MATCH_SIGNALS}
         if rules["rule_pass"] and output is not None:

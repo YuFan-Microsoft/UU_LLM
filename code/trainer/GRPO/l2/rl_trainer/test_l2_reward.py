@@ -214,6 +214,81 @@ class TestL2GateRules(unittest.TestCase):
             self.assertEqual(res["reward"], 1.0, f"Unexpected gate failure for {merged_name!r}: {res['violations']}")
             self.assertTrue(res["rule_pass"])
 
+    def test_merged_interest_name_token_limits_and_reuse_exemption(self):
+        import inspect
+
+        class FakeTokenizer:
+            def __init__(self, counts):
+                self.counts = counts
+
+            def encode(self, text, add_special_tokens=False):
+                assert add_special_tokens is False
+                return [0] * self.counts.get(text, 1)
+
+        param = inspect.signature(verl_reward.compute_score).parameters.get("tokenizer")
+        self.assertIsNotNone(param)
+        self.assertIn(param.kind, (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
+
+        prompt_en = make_prompt([{"interest_name": "Music"}], [{"interest_name": "Rock"}])
+        prompt_zh = make_prompt([{"interest_name": "电影"}], [{"interest_name": "影视短剧"}])
+
+        # English: cap = 10 (passes at 10, fails at 11)
+        tok = FakeTokenizer({"New Ten": 10, "New Eleven": 11, "十二个字的新名字": 12, "十三个字的新名字": 13})
+        scorer = l2_reward.L2Reward(tokenizer=tok)
+        ok_en = scorer(prompt_en, json.dumps({"decisions": [merge_dec("Rock", "Music", "New Ten")]}),
+                       extra_info={"language": "en"})
+        self.assertTrue(ok_en["rule_pass"])
+        self.assertEqual(ok_en["reward"], 1.0)
+        bad_en = scorer(prompt_en, json.dumps({"decisions": [merge_dec("Rock", "Music", "New Eleven")]}),
+                        extra_info={"language": "en"})
+        self.assertFalse(bad_en["rule_pass"])
+        self.assertEqual(bad_en["reward"], 0.0)
+        self.assertEqual(bad_en["violations"], ["merged_interest_name_too_long"])
+
+        # Non-English (and missing language): cap = 12 (passes at 12, fails at 13)
+        for lang in ("zh", None):
+            ok_other = scorer(prompt_zh, json.dumps({"decisions": [merge_dec("影视短剧", "电影", "十二个字的新名字")]}),
+                              extra_info={"language": lang})
+            self.assertTrue(ok_other["rule_pass"])
+            bad_other = scorer(prompt_zh, json.dumps({"decisions": [merge_dec("影视短剧", "电影", "十三个字的新名字")]}),
+                               extra_info={"language": lang})
+            self.assertFalse(bad_other["rule_pass"])
+            self.assertEqual(bad_other["violations"], ["merged_interest_name_too_long"])
+
+        # Reusing an already-long input snapshot or delta name verbatim is exempt
+        long_snap = "Already Overlong Input Snapshot Name"
+        long_delta = "Already Overlong Input Delta Name"
+        prompt_long = make_prompt([{"interest_name": long_snap}], [{"interest_name": long_delta}])
+        tok_long = FakeTokenizer({long_snap: 15, long_delta: 15, "Brand New Long Name": 11})
+        scorer_long = l2_reward.L2Reward(tokenizer=tok_long)
+        for reused in (long_snap, long_delta):
+            res = scorer_long(prompt_long, json.dumps({"decisions": [merge_dec(long_delta, long_snap, reused)]}),
+                              extra_info={"language": "en"})
+            self.assertTrue(res["rule_pass"], f"Expected verbatim reuse of {reused!r} to pass: {res['violations']}")
+        # Multi-merge reusing one delta's already-long input name across both decisions stays exempt
+        prompt_multi = make_prompt(
+            [{"interest_name": "ShortSnap"}],
+            [{"interest_name": long_delta}, {"interest_name": "OtherDelta"}],
+        )
+        res_multi = scorer_long(
+            prompt_multi,
+            json.dumps({"decisions": [
+                merge_dec(long_delta, "ShortSnap", long_delta),
+                merge_dec("OtherDelta", "ShortSnap", long_delta),
+            ]}),
+            extra_info={"language": "en"},
+        )
+        self.assertTrue(res_multi["rule_pass"], f"Expected multi-merge reuse to pass: {res_multi['violations']}")
+
+        rejected = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [merge_dec(long_delta, long_snap, "Brand New Long Name")]}),
+            extra_info={"content": prompt_long, "language": "en"},
+            tokenizer=tok_long,
+        )
+        self.assertEqual(rejected["score"], 0.0)
+        self.assertEqual(rejected["rule_pass"], 0.0)
+
     def test_pluggable_content_score_hook(self):
         class CustomL2Reward(l2_reward.L2Reward):
             def score_content(self, payload, output, extra_info=None):

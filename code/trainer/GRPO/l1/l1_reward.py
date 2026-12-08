@@ -2,11 +2,12 @@
 
 The reward of one answer: 0 if it breaks the Layer-1 rules (not V3 JSON, a user_profile_rules violation such as a
 duplicate interest / topic, bad evidence or the wrong language, any interest_name or topic over its label token limit
-in generation tokenizer tokens (no special tokens): 6 / 10 for interest_name and 10 / 16 for topic when the interest's
+in generation tokenizer tokens (no special tokens): 6 / 10 for interest_name and 10 / 12 for topic when the interest's
 cited actions are English / otherwise; total topics over max_topics (round(2.5 * signals ** (2/3)), ~SFT P99); or cut
-at max_tokens), else the mean of two signals, each in [0, 1], minus interest_penalty, at least 0:
+at max_tokens), else the mean of two signals, each in [0, 1], minus interest_penalty and topic_penalty, at least 0:
 INTEREST_PENALTY (0.01) per interest outside interest_band of its input signal count, the rounded SFT [P10, P50] band
-[0.60, 1.03] around interest_target (1.06 * signals ** 0.477, the SFT labels' geometric mean; floor at least 1). The
+[0.60, 1.03] around interest_target (1.06 * signals ** 0.477, the SFT labels' geometric mean; floor at least 1), plus
+TOPIC_PENALTY (0.005) per total topic above topic_cap (round(1.175 * signals ** (2/3)), the SFT mean fit). The
 signals see topics only, so the interest count is free to them: a penalty on every interest collapsed answers to one
 interest, a cap only let it drift down (nothing pulls it up), and a gentle squared log penalty let it drift up near
 the target, so the penalty is a linear band on both sides. Both use
@@ -81,7 +82,7 @@ from utils import parse_json_object  # noqa: E402
 MAX_INTEREST_NAME_TOKENS_EN = 6
 MAX_INTEREST_NAME_TOKENS_OTHER = 10
 MAX_TOPIC_TOKENS_EN = 10
-MAX_TOPIC_TOKENS_OTHER = 16
+MAX_TOPIC_TOKENS_OTHER = 12
 INVALID_REWARD = 0.0
 REWARD_SIGNALS = ("past_assignment", "future_retrieval")
 # interest_target = INTEREST_TARGET_SCALE * signals ** INTEREST_TARGET_EXPONENT: the least-squares fit of
@@ -101,6 +102,10 @@ INTEREST_PENALTY = 0.01
 # (SFT_User_Profile_L1_gpt56_V3 power-law fit is 1.175 * signals ** 0.667; ~1.2% of SFT rows exceed 2.5 * n^(2/3)).
 MAX_TOPICS_SCALE = 2.5
 MAX_TOPICS_EXPONENT = 2 / 3
+# Soft one-sided linear penalty above the SFT topic-count mean fit: round(1.175 * signals ** (2/3)), i.e. 1 at 1
+# signal, 3 at 5, 5 at 10, 9 at 20, 16 at 50, 25 at 100, 40 at 200; TOPIC_PENALTY per topic above topic_cap.
+TOPIC_CAP_SCALE = 1.175
+TOPIC_PENALTY = 0.005
 # past_assignment's denominator is at least this share of the visible actions: skipping beyond it is not penalized.
 PAST_COVERAGE_TARGET = 0.7
 # The action_freq at which an action weighs half (action_weight): where the corpus turns from tools, portals and login
@@ -226,6 +231,16 @@ def interest_band(n_signals: int) -> tuple[int, int]:
 def max_topics(n_signals: int) -> int:
     """Hard upper bound on total topics across all interests: round(2.5 * signals ** (2/3)) (~SFT P99)."""
     return max(1, round(MAX_TOPICS_SCALE * max(n_signals, 1) ** MAX_TOPICS_EXPONENT))
+
+
+def topic_cap(n_signals: int) -> int:
+    """Free upper bound on total topics across all interests: round(1.175 * signals ** (2/3)) (SFT mean fit)."""
+    return max(1, round(TOPIC_CAP_SCALE * max(n_signals, 1) ** MAX_TOPICS_EXPONENT))
+
+
+def topic_penalty(n_topics: int, n_signals: int) -> float:
+    """One-sided linear penalty above topic_cap: 0 at or below cap, TOPIC_PENALTY per extra topic."""
+    return TOPIC_PENALTY * max(0, n_topics - topic_cap(n_signals))
 
 
 def interest_penalty(n_interests: int, n_signals: int) -> float:
@@ -508,7 +523,8 @@ class L1Reward:
             "queries": by_interest, "past_owners": past_owners, "hits": hits,
         })
         if rules["rule_pass"]:
-            # Never below a rule-breaking answer's reward: a far-off interest count must not make breaking a rule pay.
+            # Never below a rule-breaking answer's reward: far-off counts must not make breaking a rule pay.
             result["reward"] = max(INVALID_REWARD, statistics.mean(result[name] for name in REWARD_SIGNALS)
-                                   - interest_penalty(len(interests), len(signals)))
+                                   - interest_penalty(len(interests), len(signals))
+                                   - topic_penalty(len(topics), len(signals)))
         return result

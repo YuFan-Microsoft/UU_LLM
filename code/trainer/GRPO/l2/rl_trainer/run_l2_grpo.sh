@@ -164,13 +164,16 @@ fi
 echo "L2 GRPO ($REWARD_MODE); training on GPUs $TRAIN_GPUS ($N_TRAIN_GPUS GPUs)"
 
 # Preflight reward check before starting Ray.
-python3 - "$DATA_DIR" "$GATE_ONLY" <<'EOF'
+python3 - "$DATA_DIR" "$GATE_ONLY" "$CHECKPOINT" <<'EOF'
 import json, sys
 import pyarrow.parquet as pq
 from l2.rl_trainer import l2_reward
 from l2.rl_trainer.verl_reward import compute_score
+from verl.utils import hf_tokenizer
+from verl.utils.fs import copy_to_local
 
-data_dir, gate_only = sys.argv[1], sys.argv[2] == "True"
+data_dir, gate_only, checkpoint = sys.argv[1], sys.argv[2] == "True", sys.argv[3]
+tokenizer = hf_tokenizer(copy_to_local(checkpoint), trust_remote_code=True)
 row = pq.read_table(f"{data_dir}/val.parquet").to_pylist()[0]
 extra = row["extra_info"]
 norm_name = l2_reward.user_profile_rules.normalize_name
@@ -233,7 +236,7 @@ if ref_decisions and not gate_only:
 
 for label, text in cases:
     result = compute_score(
-        row["data_source"], text, row["reward_model"]["ground_truth"], extra, gate_only=gate_only
+        row["data_source"], text, row["reward_model"]["ground_truth"], extra, tokenizer=tokenizer, gate_only=gate_only
     )
     print(f"Preflight reward ({label}): {result}", flush=True)
 EOF

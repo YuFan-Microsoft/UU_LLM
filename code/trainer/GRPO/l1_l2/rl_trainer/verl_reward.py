@@ -71,6 +71,7 @@ def compute_score(
             solution_str,
             ground_truth,
             extra_info=extra_info,
+            tokenizer=tokenizer,
             gate_only=l2_gate_only,
         )
     else:

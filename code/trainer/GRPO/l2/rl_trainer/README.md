@@ -19,6 +19,8 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
     3. **Consistency**: 1-to-1 same-name merge keeps its name (`same_name_merge_renamed`); multi-merge into the same
        snapshot allows a shared global name and requires exact trimmed string agreement (`conflicting_merged_names`);
        no duplicate or colliding names in the resulting profile.
+    4. **Merged name token limit**: any newly-written `merged_interest_name` (not reusing `snapshot_interest_name` or
+       `delta_interest_name` verbatim) must have at most **10 / 12** generation tokens (English / other languages).
   - **Continuous score (`L2Reward.score_content`)**:
     - Default (`USE_REF_LABELS=1`): product `merge_match_rate * add_match_rate` (or whichever class is present) against
       the fixed SFT `ref_decisions` `(action, snapshot_interest_name)` (leaving `merged_interest_name` and
