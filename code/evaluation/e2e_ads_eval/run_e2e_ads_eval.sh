@@ -90,6 +90,7 @@ run_pipeline() {
             --checkpoint "$CLASSIFIER_CKPT" \
             --commercial_file "$OUTPUT_DIR/commercial.jsonl" \
             --rows_file "$OUTPUT_DIR/rows.jsonl" \
+            --users_file "$OUTPUT_DIR/users.jsonl" \
             --output_dir "$CLASSIFIER_DIR" \
             --profile_checkpoint "$PROFILE_CKPT" \
             --top_k 10 \
