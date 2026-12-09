@@ -6,8 +6,8 @@ Standalone multi-task GRPO pipeline that trains one policy jointly on **Layer 1*
 ## How It Works
 
 - **Balanced joint batches**: each training batch holds `L1_BATCH_SIZE` (default `64`) Layer-1 prompts from a single
-  language pool (by default `L1_POOL_BATCHES=5` consecutive same-language L1 batches share one 5x candidate pool so
-  the index scales 5x while training batch size stays `64` and the pool embedding is reused across all 5 steps) plus
+  language pool (by default `L1_POOL_BATCHES=10` consecutive same-language L1 batches share one 10x candidate pool so
+  the index scales 10x while training batch size stays `64` and the pool embedding is reused across all 10 steps) plus
   `L2_BATCH_SIZE` (default `64`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 128`), interleaved proportionally
   (`L1, L2, L1, L2, ...`) and read with `data.shuffle=False` so L1's single-language candidate pool stays aligned.
 - **Per-task reward dispatch (`verl_reward.py`)**:

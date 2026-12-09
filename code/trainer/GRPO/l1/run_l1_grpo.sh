@@ -33,7 +33,7 @@ if [[ "$SFT_REPLAY" != 0 && "$SFT_REPLAY" != 1 ]]; then
   exit 1
 fi
 TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
-POOL_BATCHES=${POOL_BATCHES:-5}
+POOL_BATCHES=${POOL_BATCHES:-10}
 if ! [[ "$POOL_BATCHES" =~ ^[1-9][0-9]*$ ]]; then
   echo "POOL_BATCHES must be a positive integer, got $POOL_BATCHES" >&2
   exit 1

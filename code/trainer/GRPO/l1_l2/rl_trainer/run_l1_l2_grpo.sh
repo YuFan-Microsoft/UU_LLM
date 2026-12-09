@@ -35,7 +35,7 @@ if [[ "$L2_USE_REF_LABELS" != 0 && "$L2_USE_REF_LABELS" != 1 ]]; then
 fi
 
 L1_BATCH_SIZE=${L1_BATCH_SIZE:-64}
-L1_POOL_BATCHES=${L1_POOL_BATCHES:-5}
+L1_POOL_BATCHES=${L1_POOL_BATCHES:-10}
 if ! [[ "$L1_POOL_BATCHES" =~ ^[1-9][0-9]*$ ]]; then
   echo "L1_POOL_BATCHES must be a positive integer, got $L1_POOL_BATCHES" >&2
   exit 1

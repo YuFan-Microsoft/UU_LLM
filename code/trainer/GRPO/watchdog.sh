@@ -34,7 +34,7 @@ RUN_SCRIPT=l1/run_l1_grpo.sh
 # The run's output directory, as l1/run_l1_grpo.sh names it.
 CHECKPOINT=${CHECKPOINT:-/yufan/MAI_Profile/checkpoints/unified_slm_VFinal_F16A/4B/Final_CKPT}
 POOL_SUFFIX=""
-[ "${POOL_BATCHES:-5}" = 1 ] || POOL_SUFFIX="_pb${POOL_BATCHES:-5}"
+[ "${POOL_BATCHES:-10}" = 1 ] || POOL_SUFFIX="_pb${POOL_BATCHES:-10}"
 REPLAY_SUFFIX=""
 [ "${SFT_REPLAY:-1}" = 0 ] || REPLAY_SUFFIX="_replay"
 EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")${POOL_SUFFIX}${REPLAY_SUFFIX}}
