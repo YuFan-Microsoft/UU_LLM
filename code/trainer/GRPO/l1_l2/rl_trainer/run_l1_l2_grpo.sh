@@ -35,6 +35,11 @@ if [[ "$L2_USE_REF_LABELS" != 0 && "$L2_USE_REF_LABELS" != 1 ]]; then
 fi
 
 L1_BATCH_SIZE=${L1_BATCH_SIZE:-64}
+L1_POOL_BATCHES=${L1_POOL_BATCHES:-5}
+if ! [[ "$L1_POOL_BATCHES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "L1_POOL_BATCHES must be a positive integer, got $L1_POOL_BATCHES" >&2
+  exit 1
+fi
 L2_BATCH_SIZE=${L2_BATCH_SIZE:-64}
 TRAIN_BATCH_SIZE=$((L1_BATCH_SIZE + L2_BATCH_SIZE))
 N=${N:-16}
@@ -42,11 +47,13 @@ SEED=${SEED:-0}
 NUM_VAL=${NUM_VAL:-64}
 NUM_STEPS=${NUM_STEPS:-0}
 
+POOL_SUFFIX=""
+[ "$L1_POOL_BATCHES" = 1 ] || POOL_SUFFIX="_pb${L1_POOL_BATCHES}"
 REPLAY_SUFFIX=""
 [ "$SFT_REPLAY" = 0 ] || REPLAY_SUFFIX="_replay"
 L2_SUFFIX=""
 [ "$L2_USE_REF_LABELS" = 0 ] || L2_SUFFIX="_l2ref"
-EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_L2_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")_${L1_BATCH_SIZE}x${L2_BATCH_SIZE}${L2_SUFFIX}${REPLAY_SUFFIX}}
+EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_L2_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")_${L1_BATCH_SIZE}x${L2_BATCH_SIZE}${POOL_SUFFIX}${L2_SUFFIX}${REPLAY_SUFFIX}}
 PROJECT_NAME=${PROJECT_NAME:-MAI_Profile_SLM_V3_RL}
 OUTPUT_DIR=${OUTPUT_DIR:-$GRPO_DIR/outputs/$EXPERIMENT_NAME}
 
@@ -70,9 +77,9 @@ STEP_SUFFIX=""
 [ "$NUM_STEPS" = 0 ] || STEP_SUFFIX="_steps${NUM_STEPS}"
 VAL_SUFFIX=""
 [ "$NUM_VAL" = 64 ] || VAL_SUFFIX="_val${NUM_VAL}"
-L1_DATA_DIR=${L1_DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${L1_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5${STEP_SUFFIX}${VAL_SUFFIX}}
+L1_DATA_DIR=${L1_DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${L1_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5${POOL_SUFFIX}${STEP_SUFFIX}${VAL_SUFFIX}}
 L2_DATA_DIR=${L2_DATA_DIR:-$GRPO_DIR/outputs/data/l2_1w_seed${SEED}_batch${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v2${STEP_SUFFIX}${VAL_SUFFIX}}
-JOINT_DATA_DIR=${JOINT_DATA_DIR:-$GRPO_DIR/outputs/data/l1_l2_seed${SEED}_b${L1_BATCH_SIZE}x${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1${STEP_SUFFIX}${VAL_SUFFIX}}
+JOINT_DATA_DIR=${JOINT_DATA_DIR:-$GRPO_DIR/outputs/data/l1_l2_seed${SEED}_b${L1_BATCH_SIZE}x${L2_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_v1${POOL_SUFFIX}${STEP_SUFFIX}${VAL_SUFFIX}}
 EMBEDDING_MODEL=${EMBEDDING_MODEL:-/yufan/open_source_models/Embedding_Model/Qwen3-Embedding-8B}
 LOGGER=${LOGGER:-"['console','wandb']"}
 
@@ -99,8 +106,8 @@ if [ ! -f "$L1_DATA_DIR/train.parquet" ]; then
   L1_EXTRA=()
   [ -z "${L1_SOURCE_DATA_DIR:-}" ] || L1_EXTRA+=(--data_dir "$L1_SOURCE_DATA_DIR")
   python3 "$GRPO_DIR/l1/prepare_data.py" --output_dir "$L1_DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
-    --batch_size "$L1_BATCH_SIZE" --num_train_batches "$NUM_STEPS" --num_val "$NUM_VAL" \
-    --max_prompt_length "$MAX_PROMPT_LENGTH" "${L1_EXTRA[@]}"
+    --batch_size "$L1_BATCH_SIZE" --pool_batches "$L1_POOL_BATCHES" --num_train_batches "$NUM_STEPS" \
+    --num_val "$NUM_VAL" --max_prompt_length "$MAX_PROMPT_LENGTH" "${L1_EXTRA[@]}"
 fi
 if [ ! -f "$L2_DATA_DIR/train.parquet" ]; then
   L2_EXTRA=()
@@ -115,7 +122,7 @@ if [ ! -f "$JOINT_DATA_DIR/train.parquet" ]; then
     --l1_batch "$L1_BATCH_SIZE" --l2_batch "$L2_BATCH_SIZE" --num_steps "$NUM_STEPS"
 fi
 
-python3 - "$JOINT_DATA_DIR/meta.json" "$L1_BATCH_SIZE" "$L2_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$L2_USE_REF_LABELS" <<'EOF'
+python3 - "$JOINT_DATA_DIR/meta.json" "$L1_BATCH_SIZE" "$L2_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$L2_USE_REF_LABELS" "$L1_POOL_BATCHES" <<'EOF'
 import json, sys
 from pathlib import Path
 from l1_l2.rl_trainer.prepare_data import FORMAT_VERSION
@@ -127,6 +134,9 @@ if meta["l1_batch"] != int(sys.argv[2]) or meta["l2_batch"] != int(sys.argv[3]):
     sys.exit(f"{sys.argv[1]}: batch split {meta['l1_batch']}x{meta['l2_batch']} != {sys.argv[2]}x{sys.argv[3]}")
 if meta["max_prompt_length"] > int(sys.argv[4]):
     sys.exit(f"{sys.argv[1]}: max_prompt_length {meta['max_prompt_length']} > {sys.argv[4]}")
+if int(meta.get("l1_pool_batches", 1)) != int(sys.argv[6]):
+    sys.exit(f"{sys.argv[1]}: l1_pool_batches {meta.get('l1_pool_batches', 1)} != L1_POOL_BATCHES {sys.argv[6]}; "
+             "use another JOINT_DATA_DIR and regenerate the data")
 if not Path(meta["pool_file"]).is_file():
     sys.exit(f"{sys.argv[1]}: missing L1 pool_file {meta['pool_file']}")
 if int(sys.argv[5]) == 1 and meta.get("l2_train_labeled_rows", 0) <= 0:
@@ -262,9 +272,11 @@ if [[ "$LOGGER" == *wandb* ]]; then
 fi
 
 if [ "$L2_USE_REF_LABELS" = 1 ]; then
-  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio','merge_match_rate','add_match_rate']"
+  JOINT_VAL_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio','merge_match_rate','add_match_rate']"
+  JOINT_TRAIN_METRICS="['reward','effective_rollout','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio','merge_match_rate','add_match_rate']"
 else
-  JOINT_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio']"
+  JOINT_VAL_METRICS="['reward','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio']"
+  JOINT_TRAIN_METRICS="['reward','effective_rollout','rule_pass','past_assignment','future_retrieval','n_interests','merge_ratio']"
 fi
 
 CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
@@ -329,8 +341,8 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     trainer.save_freq="${SAVE_FREQ:-100}" \
     trainer.test_freq="${TEST_FREQ:-100}" \
     trainer.validation_data_dir="$OUTPUT_DIR/validation" \
-    +trainer.val_core_metrics="$JOINT_METRICS" \
-    +trainer.train_core_metrics="$JOINT_METRICS" \
+    +trainer.val_core_metrics="$JOINT_VAL_METRICS" \
+    +trainer.train_core_metrics="$JOINT_TRAIN_METRICS" \
     +trainer.drop_metric_prefixes="['training/','num_turns/','timing_s/','timing_per_token_ms/','prompt_length/']" \
     trainer.total_epochs=1 \
     "${SFT_ARGS[@]}" \

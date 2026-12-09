@@ -6,7 +6,9 @@ Standalone multi-task GRPO pipeline that trains one policy jointly on **Layer 1*
 ## How It Works
 
 - **Balanced joint batches**: each training batch holds `L1_BATCH_SIZE` (default `64`) Layer-1 prompts from a single
-  language pool plus `L2_BATCH_SIZE` (default `64`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 128`), interleaved proportionally
+  language pool (by default `L1_POOL_BATCHES=5` consecutive same-language L1 batches share one 5x candidate pool so
+  the index scales 5x while training batch size stays `64` and the pool embedding is reused across all 5 steps) plus
+  `L2_BATCH_SIZE` (default `64`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 128`), interleaved proportionally
   (`L1, L2, L1, L2, ...`) and read with `data.shuffle=False` so L1's single-language candidate pool stays aligned.
 - **Per-task reward dispatch (`verl_reward.py`)**:
   - `user_profile_l1` -> `l1/verl_reward.py` (L1 rules + weighted `past_assignment` & `future_retrieval` -
@@ -15,7 +17,8 @@ Standalone multi-task GRPO pipeline that trains one policy jointly on **Layer 1*
   - GRPO normalizes advantages per prompt across its `N` rollouts, so L1 and L2 rewards do not need manual scale
     balancing.
 - **Lean W&B metrics**: logs only core metrics per `data_source` (`reward`, `rule_pass`, `past_assignment`,
-  `future_retrieval`, `n_interests`, `merge_ratio`, `merge_match_rate`, `add_match_rate`).
+  `future_retrieval`, `n_interests`, `merge_ratio`, `merge_match_rate`, `add_match_rate`, plus `effective_rollout` in
+  `train-core` for the fraction of prompts whose rollout group has non-zero reward spread).
 
 ## Files
 

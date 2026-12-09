@@ -829,6 +829,15 @@ class PoolPreparationTest(unittest.TestCase):
         self.assertNotEqual(old_pools.returncode, 0)
         self.assertIn("expected single-language dual past/future pools", old_pools.stderr)
         self.assertIn("regenerate", old_pools.stderr)
+        old_pool_batches = self.launch_with_meta({
+            "dataset": prepare_data.DATASET,
+            "pool_format_version": prepare_data.POOL_FORMAT_VERSION,
+            "batch_size": 64,
+            "max_prompt_length": 17408,
+        })
+        self.assertNotEqual(old_pool_batches.returncode, 0)
+        self.assertIn("pool_batches", old_pool_batches.stderr)
+        self.assertIn("regenerate", old_pool_batches.stderr)
 
     def test_rows_are_read_in_the_seeded_user_order(self):
         def behaviors(actions, date):
@@ -959,6 +968,53 @@ class PoolPreparationTest(unittest.TestCase):
         self.assertEqual(table, {"batch_id": ["val-en", "train-000000"],
                                  "past_actions": [["P0"], ["P1"]], "future_actions": [["F0"], ["F1"]]})
         self.assertEqual(pq.write_table.call_args_list[2].kwargs, {"row_group_size": 1})
+
+    def test_multi_batch_shared_single_language_pools(self):
+        def row(uid, past, future, language):
+            return {"extra_info": {"user_id": uid, "content": content(past), "prompt_tokens": 2, "language": language},
+                    "reward_model": {"ground_truth": future}}
+
+        # en has 7 batches of 2 (14 rows -> blocks of 5 and 2), sv has 2 batches of 2 (4 rows -> block of 2).
+        rows = (
+            [row(f"en{i}", [f"PE{i}"], [f"FE{i}"], "en") for i in range(14)]
+            + [row(f"sv{i}", [f"PS{i}"], [f"FS{i}"], "sv") for i in range(4)]
+        )
+        batches = prepare_data.language_batches(rows, batch_size=2, seed=0, pool_batches=5)
+        self.assertEqual(len(batches), 9)
+        self.assertTrue(all(len({r["extra_info"]["language"] for r in b}) == 1 and len(b) == 2 for b in batches))
+        train = [r for b in batches for r in b]
+        pools = prepare_data.assign_batches(train, "train", batch_size=2, pool_batches=5)
+
+        # Every pool is strictly single-language and holds at most 5 * 2 = 10 users.
+        self.assertEqual(len(pools), 3)
+        by_pool_lang = {}
+        for r in train:
+            bid = r["extra_info"]["batch_id"]
+            by_pool_lang.setdefault(bid, set()).add(r["extra_info"]["language"])
+        self.assertTrue(all(len(langs) == 1 for langs in by_pool_lang.values()))
+        # Every individual training batch of size 2 stays inside one pool (required by l1_l2 interleave check).
+        for start in range(0, len(train), 2):
+            self.assertEqual(len({r["extra_info"]["batch_id"] for r in train[start:start + 2]}), 1)
+        self.assertEqual(sorted(p["users"] for p in pools.values()), [4, 4, 10])
+        en_full_pool = next(p for p in pools.values() if p["users"] == 10)
+        self.assertEqual(len(en_full_pool["future_actions"]), 10)
+        self.assertEqual(len(en_full_pool["past_actions"]), 10)
+
+        # write() records pool_batches and train_pools in meta.json.
+        pa, pq = ModuleType("pyarrow"), ModuleType("pyarrow.parquet")
+        pa.parquet = pq
+        pa.Table = SimpleNamespace(from_pylist=lambda xs: xs, from_pydict=lambda xs: xs)
+        pq.write_table = Mock()
+        with TemporaryDirectory() as directory, patch.dict(sys.modules, {"pyarrow": pa, "pyarrow.parquet": pq}):
+            args = argparse.Namespace(output_dir=Path(directory), batch_size=2, pool_batches=5, seed=0,
+                                      max_prompt_length=10000, tokenizer="synthetic")
+            with patch("builtins.print"):
+                prepare_data.write(args, [row("v0", ["PV0"], ["FV0"], "en")], train)
+            meta = json.loads((Path(directory) / "meta.json").read_text())
+        self.assertEqual(meta["pool_batches"], 5)
+        self.assertEqual(meta["train_batches"], 9)
+        self.assertEqual(meta["train_pools"], 3)
+        self.assertEqual(meta["train_pool_size_min_max"], [4, 10])
 
 
 class EmbeddingClientTest(unittest.TestCase):

@@ -182,6 +182,7 @@ def main() -> None:
         "l2_dir": str(args.l2_dir.resolve()),
         "pool_file": str((args.l1_dir / "pools.parquet").resolve()),
         "l1_batch": args.l1_batch,
+        "l1_pool_batches": int(l1_meta.get("pool_batches", 1)),
         "l2_batch": args.l2_batch,
         "train_batch_size": args.l1_batch + args.l2_batch,
         "train_batches": steps,

@@ -723,7 +723,9 @@ class RayPPOTrainer:
     def _val_metrics_update(self, data_sources, sample_uids, reward_extra_infos_dict, sample_turns):
         val_core_metrics = self.config.trainer.get("val_core_metrics", None)
         if val_core_metrics is not None:
-            return selected_metric_means("val-core", val_core_metrics, data_sources, reward_extra_infos_dict)
+            return selected_metric_means(
+                "val-core", val_core_metrics, data_sources, reward_extra_infos_dict, sample_uids=sample_uids
+            )
 
         data_src2var2metric2val = process_validation_metrics(data_sources, sample_uids, reward_extra_infos_dict)
         metric_dict = {}
@@ -1782,8 +1784,16 @@ class RayPPOTrainer:
                     infos = {"reward": batch.batch["token_level_scores"].sum(-1).tolist()}
                     infos.update({name: list(batch.non_tensor_batch[name]) for name in train_core_metrics
                                   if name != "reward" and name in batch.non_tensor_batch})
+                    sample_uids = (
+                        list(batch.non_tensor_batch["uid"]) if "uid" in batch.non_tensor_batch else None
+                    )
                     metrics.update(selected_metric_means(
-                        "train-core", train_core_metrics, batch.non_tensor_batch["data_source"], infos))
+                        "train-core",
+                        train_core_metrics,
+                        batch.non_tensor_batch["data_source"],
+                        infos,
+                        sample_uids=sample_uids,
+                    ))
                 # GDPO per-component reward metrics
                 gdpo_reward_keys = self.config.algorithm.get("gdpo_reward_keys", None)
                 if gdpo_reward_keys and self.config.algorithm.adv_estimator in ("gdpo", AdvantageEstimator.GDPO):

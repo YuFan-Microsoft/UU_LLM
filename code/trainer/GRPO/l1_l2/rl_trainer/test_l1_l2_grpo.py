@@ -164,6 +164,34 @@ class TestJointDataHelpers(unittest.TestCase):
             "val-core/user_profile_l2/merge_ratio": 0.6,
         })
 
+    def test_selected_metric_means_effective_rollout_per_prompt_group(self):
+        import ast
+
+        src = (GRPO_DIR / "verl" / "trainer" / "ppo" / "metric_utils.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "selected_metric_means")
+        ns = {"np": type("NP", (), {"mean": staticmethod(lambda xs: sum(xs) / len(xs))})(), "Any": object}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "metric_utils.py", "exec"), ns)
+        selected_metric_means = ns["selected_metric_means"]
+
+        # L1: 4 prompts (p1 has spread, p2 all zero, p3 all constant 0.5, p4 has spread) -> 2/4 = 0.5
+        # L2: 2 prompts (q1 all 1.0, q2 single rollout) -> 0/2 = 0.0
+        data_sources = ["user_profile_l1"] * 8 + ["user_profile_l2"] * 3
+        uids = ["p1", "p1", "p2", "p2", "p3", "p3", "p4", "p4", "q1", "q1", "q2"]
+        rewards = [0.2, 0.8, 0.0, 0.0, 0.5, 0.5, 0.1, 0.1 + 1e-4, 1.0, 1.0, 0.7]
+        out = selected_metric_means(
+            "train-core",
+            ["reward", "effective_rollout"],
+            data_sources,
+            {"reward": rewards},
+            sample_uids=uids,
+        )
+        self.assertAlmostEqual(out["train-core/user_profile_l1/effective_rollout"], 0.5)
+        self.assertAlmostEqual(out["train-core/user_profile_l2/effective_rollout"], 0.0)
+
+        with self.assertRaises(KeyError):
+            selected_metric_means("train-core", ["effective_rollout"], data_sources, {"reward": rewards})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,12 +32,19 @@ if [[ "$SFT_REPLAY" != 0 && "$SFT_REPLAY" != 1 ]]; then
   echo "SFT_REPLAY must be 0 or 1" >&2
   exit 1
 fi
+TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
+POOL_BATCHES=${POOL_BATCHES:-5}
+if ! [[ "$POOL_BATCHES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "POOL_BATCHES must be a positive integer, got $POOL_BATCHES" >&2
+  exit 1
+fi
+POOL_SUFFIX=""
+[ "$POOL_BATCHES" = 1 ] || POOL_SUFFIX="_pb${POOL_BATCHES}"
 REPLAY_SUFFIX=""
 [ "$SFT_REPLAY" = 0 ] || REPLAY_SUFFIX="_replay"
-EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")$REPLAY_SUFFIX}
+EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")${POOL_SUFFIX}${REPLAY_SUFFIX}}
 PROJECT_NAME=${PROJECT_NAME:-MAI_Profile_SLM_V3_RL}
 OUTPUT_DIR=${OUTPUT_DIR:-$GRPO_DIR/outputs/$EXPERIMENT_NAME}
-TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
 N=${N:-16}
 SEED=${SEED:-0}
 MAX_MODEL_LEN=25600
@@ -56,7 +63,7 @@ if [ "$PPO_MAX_TOKEN_LEN_PER_GPU" -lt $((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH
        "($((MAX_PROMPT_LENGTH + MAX_RESPONSE_LENGTH)))" >&2
   exit 1
 fi
-DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5}
+DATA_DIR=${DATA_DIR:-$GRPO_DIR/outputs/data/l1v1_seed${SEED}_batch${TRAIN_BATCH_SIZE}_prompt${MAX_PROMPT_LENGTH}_pools_v5${POOL_SUFFIX}}
 EMBEDDING_MODEL=${EMBEDDING_MODEL:-/yufan/open_source_models/Embedding_Model/Qwen3-Embedding-8B}
 LOGGER=${LOGGER:-"['console','wandb']"}
 
@@ -81,11 +88,11 @@ fi
 
 if [ ! -f "$DATA_DIR/train.parquet" ]; then
   python3 "$HERE/prepare_data.py" --output_dir "$DATA_DIR" --tokenizer "$CHECKPOINT" --seed "$SEED" \
-    --batch_size "$TRAIN_BATCH_SIZE" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" --num_val "${NUM_VAL:-64}" \
-    --max_prompt_length "$MAX_PROMPT_LENGTH"
+    --batch_size "$TRAIN_BATCH_SIZE" --pool_batches "$POOL_BATCHES" --num_train_batches "${NUM_TRAIN_BATCHES:-0}" \
+    --num_val "${NUM_VAL:-64}" --max_prompt_length "$MAX_PROMPT_LENGTH"
 fi
 # Preserve reward-pool batch alignment and the dataset (RL_User_Profile_Layer1_V1).
-python3 - "$DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" <<'EOF'
+python3 - "$DATA_DIR/meta.json" "$TRAIN_BATCH_SIZE" "$MAX_PROMPT_LENGTH" "$POOL_BATCHES" <<'EOF'
 import json, sys
 from l1.prepare_data import DATASET, POOL_FORMAT_VERSION
 
@@ -99,6 +106,9 @@ if meta.get("pool_format_version") != POOL_FORMAT_VERSION:
 if meta["batch_size"] != int(sys.argv[2]) or meta["max_prompt_length"] > int(sys.argv[3]):
     sys.exit(f"{sys.argv[1]}: batch_size {meta['batch_size']} / max_prompt_length {meta['max_prompt_length']} do not "
              f"match TRAIN_BATCH_SIZE {sys.argv[2]} / MAX_PROMPT_LENGTH {sys.argv[3]}; use another DATA_DIR")
+if int(meta.get("pool_batches", 1)) != int(sys.argv[4]):
+    sys.exit(f"{sys.argv[1]}: pool_batches {meta.get('pool_batches', 1)} != POOL_BATCHES {sys.argv[4]}; "
+             "use another DATA_DIR and regenerate the data")
 EOF
 
 SFT_ARGS=()
@@ -257,7 +267,7 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     trainer.test_freq="${TEST_FREQ:-100}" \
     trainer.validation_data_dir="$OUTPUT_DIR/validation" \
     +trainer.val_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens']" \
-    +trainer.train_core_metrics="['reward','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens']" \
+    +trainer.train_core_metrics="['reward','effective_rollout','n_interests','coverage','past_assignment','future_retrieval','past_assignment_unweighted','future_retrieval_unweighted','json_valid','rule_pass','topics_per_interest','evidence_per_topic','citations_per_evidence','interest_name_tokens','topic_tokens']" \
     +trainer.drop_metric_prefixes="['training/','num_turns/','timing_s/','timing_per_token_ms/','prompt_length/']" \
     trainer.total_epochs=1 \
     "${SFT_ARGS[@]}" \

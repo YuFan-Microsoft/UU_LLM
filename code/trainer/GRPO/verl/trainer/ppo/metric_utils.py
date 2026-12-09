@@ -902,16 +902,37 @@ def drop_metrics(metrics: dict[str, Any], prefixes: list[str] | None) -> dict[st
 
 
 def selected_metric_means(
-    section: str, names: list[str], data_sources: list[str], infos_dict: dict[str, list[Any]]
+    section: str,
+    names: list[str],
+    data_sources: list[str],
+    infos_dict: dict[str, list[Any]],
+    sample_uids: list[Any] | None = None,
 ) -> dict[str, float]:
     """trainer.val_core_metrics / train_core_metrics: <section>/<data_source>/<name>, the mean of each named reward
     signal over the answers of each data source (missing values skipped), e.g. instead of process_validation_metrics'
-    full mean / std / best / worst set. A name without a value for a data source (another task's signal) is not
-    logged for it. A name that is no reward signal raises."""
+    full mean / std / best / worst set. `effective_rollout` is computed per prompt group (`sample_uids`) as the
+    fraction of prompts whose rollouts have non-zero reward spread (GRPO learning signal). A name without a value for
+    a data source (another task's signal) is not logged for it. A name that is no reward signal raises."""
     data_sources = list(data_sources)
+    uids = None if sample_uids is None else list(sample_uids)
     metrics = {}
     for data_source in dict.fromkeys(data_sources):
         for name in names:
+            if name == "effective_rollout" and name not in infos_dict:
+                if uids is None or "reward" not in infos_dict:
+                    raise KeyError(
+                        f"trainer.{section.replace('-', '_')}_metrics: {name!r} requires sample_uids and 'reward'"
+                    )
+                by_uid: dict[Any, list[float]] = {}
+                for source, uid, reward in zip(data_sources, uids, infos_dict["reward"], strict=True):
+                    if source == data_source and reward is not None:
+                        by_uid.setdefault(uid, []).append(float(reward))
+                if by_uid:
+                    effective = sum(
+                        1.0 for group in by_uid.values() if len(group) > 1 and (max(group) - min(group)) > 1e-8
+                    )
+                    metrics[f"{section}/{data_source}/{name}"] = effective / len(by_uid)
+                continue
             if name not in infos_dict:
                 raise KeyError(f"trainer.{section.replace('-', '_')}_metrics: no reward signal {name!r}")
             values = [float(value) for source, value in zip(data_sources, infos_dict[name], strict=True)

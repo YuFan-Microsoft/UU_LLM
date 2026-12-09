@@ -250,9 +250,11 @@ if [[ "$LOGGER" == *wandb* ]]; then
 fi
 
 if [ "$USE_REF_LABELS" = 1 ]; then
-  L2_METRICS="['reward','rule_pass','merge_ratio','merge_match_rate','add_match_rate']"
+  L2_VAL_METRICS="['reward','rule_pass','merge_ratio','merge_match_rate','add_match_rate']"
+  L2_TRAIN_METRICS="['reward','effective_rollout','rule_pass','merge_ratio','merge_match_rate','add_match_rate']"
 else
-  L2_METRICS="['reward','rule_pass','merge_ratio']"
+  L2_VAL_METRICS="['reward','rule_pass','merge_ratio']"
+  L2_TRAIN_METRICS="['reward','effective_rollout','rule_pass','merge_ratio']"
 fi
 
 CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
@@ -314,8 +316,8 @@ CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" python3 -m verl.trainer.main_ppo \
     trainer.save_freq="${SAVE_FREQ:-100}" \
     trainer.test_freq="${TEST_FREQ:-100}" \
     trainer.validation_data_dir="$OUTPUT_DIR/validation" \
-    +trainer.val_core_metrics="$L2_METRICS" \
-    +trainer.train_core_metrics="$L2_METRICS" \
+    +trainer.val_core_metrics="$L2_VAL_METRICS" \
+    +trainer.train_core_metrics="$L2_TRAIN_METRICS" \
     +trainer.drop_metric_prefixes="['training/','num_turns/','timing_s/','timing_per_token_ms/','prompt_length/']" \
     trainer.total_epochs=1 \
     "${SFT_ARGS[@]}" \

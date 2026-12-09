@@ -1390,7 +1390,9 @@ class PPOTrainer(ABC):
     ) -> dict[str, float]:
         val_core_metrics = self.config.trainer.get("val_core_metrics", None)
         if val_core_metrics is not None:
-            return selected_metric_means("val-core", val_core_metrics, data_sources, reward_extra_infos_dict)
+            return selected_metric_means(
+                "val-core", val_core_metrics, data_sources, reward_extra_infos_dict, sample_uids=sample_uids
+            )
         data_src2var2metric2val = process_validation_metrics(
             data_sources,
             sample_uids,
@@ -2021,7 +2023,9 @@ class PPOTrainer(ABC):
         if train_core_metrics is not None:
             # train-core/<data_source>/<name>: this step's mean of each named reward signal ("reward": the score).
             info = tq.kv_batch_get(
-                keys=kv_batch.keys, partition_id=kv_batch.partition_id, select_fields=["extra_fields", "data_source"]
+                keys=kv_batch.keys,
+                partition_id=kv_batch.partition_id,
+                select_fields=["extra_fields", "data_source", "uid"],
             )
             keep = non_padding_mask if non_padding_mask.any() else np.ones_like(non_padding_mask)
             extra_infos = [
@@ -2034,7 +2038,8 @@ class PPOTrainer(ABC):
                 if name != "reward" and any(name in extra_info for extra_info in extra_infos):
                     infos[name] = [extra_info.get(name) for extra_info in extra_infos]
             data_sources = [source for source, kept in zip(info.pop("data_source").tolist(), keep, strict=True) if kept]
-            metrics.update(selected_metric_means("train-core", train_core_metrics, data_sources, infos))
+            uids = [uid for uid, kept in zip(info.pop("uid").tolist(), keep, strict=True) if kept]
+            metrics.update(selected_metric_means("train-core", train_core_metrics, data_sources, infos, sample_uids=uids))
         metrics.update(compute_timing_metrics(batch=batch, timing_raw=timing_raw))
         n_gpus = self._get_n_gpus_for_throughput()
         metrics.update(compute_throughout_metrics(batch=batch, timing_raw=timing_raw, n_gpus=n_gpus))
