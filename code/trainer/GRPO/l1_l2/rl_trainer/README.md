@@ -5,17 +5,17 @@ Standalone multi-task GRPO pipeline that trains one policy jointly on **Layer 1*
 
 ## How It Works
 
-- **Balanced joint batches**: each training batch holds `L1_BATCH_SIZE` (default `32`) Layer-1 prompts from a single
-  language pool plus `L2_BATCH_SIZE` (default `32`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 64`), interleaved proportionally
+- **Balanced joint batches**: each training batch holds `L1_BATCH_SIZE` (default `64`) Layer-1 prompts from a single
+  language pool plus `L2_BATCH_SIZE` (default `64`) Layer-2 prompts (`TRAIN_BATCH_SIZE = 128`), interleaved proportionally
   (`L1, L2, L1, L2, ...`) and read with `data.shuffle=False` so L1's single-language candidate pool stays aligned.
 - **Per-task reward dispatch (`verl_reward.py`)**:
-  - `user_profile_l1` -> `l1/verl_reward.py` (L1 rules + E1/E2 + weighted `past_assignment` & `future_retrieval` -
-    `interest_penalty`).
+  - `user_profile_l1` -> `l1/verl_reward.py` (L1 rules + weighted `past_assignment` & `future_retrieval` -
+    `interest_penalty` - `topic_penalty`).
   - `user_profile_l2` -> `l2/rl_trainer/verl_reward.py` (3-rule gate + fixed SFT `ref_decisions` match rate from HF).
   - GRPO normalizes advantages per prompt across its `N` rollouts, so L1 and L2 rewards do not need manual scale
     balancing.
 - **Lean W&B metrics**: logs only core metrics per `data_source` (`reward`, `rule_pass`, `past_assignment`,
-  `future_retrieval`, `n_interests`, `name_rule_pass`, `merge_ratio`, `merge_match_rate`, `add_match_rate`).
+  `future_retrieval`, `n_interests`, `merge_ratio`, `merge_match_rate`, `add_match_rate`).
 
 ## Files
 
@@ -34,11 +34,11 @@ Make sure `RL_User_Profile_Layer2_inferred` on HF already has the fixed SFT `ref
 ```bash
 cd UU_LLM/code/trainer/GRPO/l1_l2/rl_trainer
 
-# Default launch (32 L1 + 32 L2 = 64 prompts x 16 answers, SFT replay enabled)
+# Default launch (64 L1 + 64 L2 = 128 prompts x 16 answers, SFT replay enabled)
 CHECKPOINT=/path/to/checkpoint bash run_l1_l2_grpo.sh
 
-# Custom task ratio (e.g. 48 L1 + 16 L2)
-L1_BATCH_SIZE=48 L2_BATCH_SIZE=16 CHECKPOINT=/path/to/checkpoint bash run_l1_l2_grpo.sh
+# Custom task ratio (e.g. 64 L1 + 32 L2)
+L1_BATCH_SIZE=64 L2_BATCH_SIZE=32 CHECKPOINT=/path/to/checkpoint bash run_l1_l2_grpo.sh
 
 # Smoke test without SFT replay
 SFT_REPLAY=0 NUM_STEPS=4 NUM_VAL=16 LOGGER="['console']" \

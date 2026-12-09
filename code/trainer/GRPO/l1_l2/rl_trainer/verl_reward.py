@@ -1,7 +1,7 @@
 """verl entry point for joint Layer-1 + Layer-2 GRPO reward: dispatches by data_source.
 
 Routes each rollout to its own task reward without modifying l1/ or l2/:
-    user_profile_l1  ->  l1/verl_reward.py           (3-rule + E1/E2 + past_assignment & future_retrieval)
+    user_profile_l1  ->  l1/verl_reward.py           (L1 rules + past_assignment & future_retrieval)
     user_profile_l2  ->  l2/rl_trainer/verl_reward.py (3-rule gate + fixed SFT ref-decision match rate)
 
 GRPO normalizes advantages per prompt (across rollout.n answers of the same prompt), so the two tasks' reward scales
@@ -33,7 +33,6 @@ JOINT_METRIC_KEYS = (
     "past_assignment",
     "future_retrieval",
     "n_interests",
-    "name_rule_pass",
     "merge_ratio",
     "merge_match_rate",
     "add_match_rate",
@@ -72,6 +71,7 @@ def compute_score(
             solution_str,
             ground_truth,
             extra_info=extra_info,
+            tokenizer=tokenizer,
             gate_only=l2_gate_only,
         )
     else:

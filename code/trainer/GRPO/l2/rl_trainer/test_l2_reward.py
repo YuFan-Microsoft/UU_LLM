@@ -214,6 +214,81 @@ class TestL2GateRules(unittest.TestCase):
             self.assertEqual(res["reward"], 1.0, f"Unexpected gate failure for {merged_name!r}: {res['violations']}")
             self.assertTrue(res["rule_pass"])
 
+    def test_merged_interest_name_token_limits_and_reuse_exemption(self):
+        import inspect
+
+        class FakeTokenizer:
+            def __init__(self, counts):
+                self.counts = counts
+
+            def encode(self, text, add_special_tokens=False):
+                assert add_special_tokens is False
+                return [0] * self.counts.get(text, 1)
+
+        param = inspect.signature(verl_reward.compute_score).parameters.get("tokenizer")
+        self.assertIsNotNone(param)
+        self.assertIn(param.kind, (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
+
+        prompt_en = make_prompt([{"interest_name": "Music"}], [{"interest_name": "Rock"}])
+        prompt_zh = make_prompt([{"interest_name": "电影"}], [{"interest_name": "影视短剧"}])
+
+        # English: cap = 10 (passes at 10, fails at 11)
+        tok = FakeTokenizer({"New Ten": 10, "New Eleven": 11, "十二个字的新名字": 12, "十三个字的新名字": 13})
+        scorer = l2_reward.L2Reward(tokenizer=tok)
+        ok_en = scorer(prompt_en, json.dumps({"decisions": [merge_dec("Rock", "Music", "New Ten")]}),
+                       extra_info={"language": "en"})
+        self.assertTrue(ok_en["rule_pass"])
+        self.assertEqual(ok_en["reward"], 1.0)
+        bad_en = scorer(prompt_en, json.dumps({"decisions": [merge_dec("Rock", "Music", "New Eleven")]}),
+                        extra_info={"language": "en"})
+        self.assertFalse(bad_en["rule_pass"])
+        self.assertEqual(bad_en["reward"], 0.0)
+        self.assertEqual(bad_en["violations"], ["merged_interest_name_too_long"])
+
+        # Non-English (and missing language): cap = 12 (passes at 12, fails at 13)
+        for lang in ("zh", None):
+            ok_other = scorer(prompt_zh, json.dumps({"decisions": [merge_dec("影视短剧", "电影", "十二个字的新名字")]}),
+                              extra_info={"language": lang})
+            self.assertTrue(ok_other["rule_pass"])
+            bad_other = scorer(prompt_zh, json.dumps({"decisions": [merge_dec("影视短剧", "电影", "十三个字的新名字")]}),
+                               extra_info={"language": lang})
+            self.assertFalse(bad_other["rule_pass"])
+            self.assertEqual(bad_other["violations"], ["merged_interest_name_too_long"])
+
+        # Reusing an already-long input snapshot or delta name verbatim is exempt
+        long_snap = "Already Overlong Input Snapshot Name"
+        long_delta = "Already Overlong Input Delta Name"
+        prompt_long = make_prompt([{"interest_name": long_snap}], [{"interest_name": long_delta}])
+        tok_long = FakeTokenizer({long_snap: 15, long_delta: 15, "Brand New Long Name": 11})
+        scorer_long = l2_reward.L2Reward(tokenizer=tok_long)
+        for reused in (long_snap, long_delta):
+            res = scorer_long(prompt_long, json.dumps({"decisions": [merge_dec(long_delta, long_snap, reused)]}),
+                              extra_info={"language": "en"})
+            self.assertTrue(res["rule_pass"], f"Expected verbatim reuse of {reused!r} to pass: {res['violations']}")
+        # Multi-merge reusing one delta's already-long input name across both decisions stays exempt
+        prompt_multi = make_prompt(
+            [{"interest_name": "ShortSnap"}],
+            [{"interest_name": long_delta}, {"interest_name": "OtherDelta"}],
+        )
+        res_multi = scorer_long(
+            prompt_multi,
+            json.dumps({"decisions": [
+                merge_dec(long_delta, "ShortSnap", long_delta),
+                merge_dec("OtherDelta", "ShortSnap", long_delta),
+            ]}),
+            extra_info={"language": "en"},
+        )
+        self.assertTrue(res_multi["rule_pass"], f"Expected multi-merge reuse to pass: {res_multi['violations']}")
+
+        rejected = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [merge_dec(long_delta, long_snap, "Brand New Long Name")]}),
+            extra_info={"content": prompt_long, "language": "en"},
+            tokenizer=tok_long,
+        )
+        self.assertEqual(rejected["score"], 0.0)
+        self.assertEqual(rejected["rule_pass"], 0.0)
+
     def test_pluggable_content_score_hook(self):
         class CustomL2Reward(l2_reward.L2Reward):
             def score_content(self, payload, output, extra_info=None):
@@ -278,28 +353,74 @@ class TestL2GateRules(unittest.TestCase):
         self.assertEqual(full["merge_match_rate"], 1.0)
         self.assertEqual(full["add_match_rate"], 1.0)
 
-        # All-add collapse only matches the 1 ref add -> 1/3
+        # All-add collapse: merge_match=0.0, add_match=1.0 -> product = 0.0 (no free floor for all-add)
         collapsed = verl_reward.compute_score(
             "user_profile_l2",
             json.dumps({"decisions": [add_dec("Rock"), add_dec("Film News"), add_dec("Travel")]}),
             extra_info=extra,
         )
-        self.assertAlmostEqual(collapsed["score"], 1.0 / 3.0)
+        self.assertEqual(collapsed["score"], 0.0)
         self.assertEqual(collapsed["merge_ratio"], 0.0)
         self.assertEqual(collapsed["merge_match_rate"], 0.0)
         self.assertEqual(collapsed["add_match_rate"], 1.0)
 
-        # Merging into the wrong snapshot gets action_match (in L2Reward) but NOT exact match in score
+        # Merging into the wrong snapshot gets action_match (in L2Reward) but NOT exact match in score:
+        # merge_match=0.5, add_match=1.0 -> product = 0.5
         wrong_text = json.dumps({"decisions": [
             merge_dec("Rock", "Movies", "Movies & Rock"),
             merge_dec("Film News", "Movies", "Movies & Rock"),
             add_dec("Travel"),
         ]})
         wrong_target = verl_reward.compute_score("user_profile_l2", wrong_text, extra_info=extra)
-        self.assertAlmostEqual(wrong_target["score"], 2.0 / 3.0)
+        self.assertAlmostEqual(wrong_target["score"], 0.5)
         self.assertEqual(wrong_target["merge_match_rate"], 0.5)
         self.assertEqual(wrong_target["add_match_rate"], 1.0)
         self.assertEqual(self.scorer(prompt, wrong_text, extra_info=extra)["action_match_rate"], 1.0)
+
+        # Imbalanced add-heavy case (1 merge + 4 adds): all-add gets 0.0, partial add error scales product smoothly
+        imbalanced_prompt = make_prompt(
+            [{"interest_name": "Music"}],
+            [{"interest_name": "Rock"}, {"interest_name": "A1"}, {"interest_name": "A2"},
+             {"interest_name": "A3"}, {"interest_name": "A4"}],
+        )
+        imbalanced_refs = [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            *({"delta_interest_name": f"A{i}", "action": "add", "snapshot_interest_name": ""} for i in range(1, 5)),
+        ]
+        imbalanced_all_add = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [add_dec("Rock"), *(add_dec(f"A{i}") for i in range(1, 5))]}),
+            extra_info={"content": imbalanced_prompt, "ref_decisions": imbalanced_refs},
+        )
+        self.assertEqual(imbalanced_all_add["score"], 0.0)
+        imbalanced_partial = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [
+                merge_dec("Rock", "Music", "Music"),
+                merge_dec("A1", "Music", "Music"),
+                *(add_dec(f"A{i}") for i in range(2, 5)),
+            ]}),
+            extra_info={"content": imbalanced_prompt, "ref_decisions": imbalanced_refs},
+        )
+        self.assertAlmostEqual(imbalanced_partial["score"], 0.75)  # merge_match=1.0 * add_match=0.75
+
+        # Single action type present in ref_decisions (merge-only): falls back to that class's match rate
+        merge_only_prompt = make_prompt(
+            [{"interest_name": "Music"}, {"interest_name": "Movies"}],
+            [{"interest_name": "Rock"}, {"interest_name": "Film News"}],
+        )
+        merge_only_refs = [
+            {"delta_interest_name": "Rock", "action": "merge", "snapshot_interest_name": "Music"},
+            {"delta_interest_name": "Film News", "action": "merge", "snapshot_interest_name": "Movies"},
+        ]
+        merge_only = verl_reward.compute_score(
+            "user_profile_l2",
+            json.dumps({"decisions": [merge_dec("Rock", "Music", "Music"), add_dec("Film News")]}),
+            extra_info={"content": merge_only_prompt, "ref_decisions": merge_only_refs},
+        )
+        self.assertAlmostEqual(merge_only["score"], 0.5)
+        self.assertEqual(merge_only["merge_match_rate"], 0.5)
+        self.assertIsNone(merge_only["add_match_rate"])
 
         # Gate failure -> 0.0 and None ref match metrics
         broken = verl_reward.compute_score(

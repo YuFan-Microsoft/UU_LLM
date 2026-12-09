@@ -19,10 +19,13 @@ Standalone Layer-2 GRPO training pipeline modeled after `code/trainer/GRPO/l1/` 
     3. **Consistency**: 1-to-1 same-name merge keeps its name (`same_name_merge_renamed`); multi-merge into the same
        snapshot allows a shared global name and requires exact trimmed string agreement (`conflicting_merged_names`);
        no duplicate or colliding names in the resulting profile.
+    4. **Merged name token limit**: any newly-written `merged_interest_name` (not reusing `snapshot_interest_name` or
+       `delta_interest_name` verbatim) must have at most **10 / 12** generation tokens (English / other languages).
   - **Continuous score (`L2Reward.score_content`)**:
-    - Default (`USE_REF_LABELS=1`): per-delta exact match rate against the fixed SFT `ref_decisions`
-      `(action, snapshot_interest_name)` (leaving `merged_interest_name` and `actual_activity` wording free under the
-      3-rule gate), preventing `merge -> add` reward hacking across SFT -> L2, L1-RL -> L2, and L1+L2 runs.
+    - Default (`USE_REF_LABELS=1`): product `merge_match_rate * add_match_rate` (or whichever class is present) against
+      the fixed SFT `ref_decisions` `(action, snapshot_interest_name)` (leaving `merged_interest_name` and
+      `actual_activity` wording free under the 3-rule gate), preventing `merge -> add` reward hacking across
+      SFT -> L2, L1-RL -> L2, and L1+L2 runs.
     - Ablation (`USE_REF_LABELS=0` / `gate_only=True`): gate-only `(1.0, {})`.
 - `verl_reward.py`: verl `compute_score` entry point logging only the core W&B metrics (`reward`, `rule_pass`,
   `merge_ratio`, `merge_match_rate`, `add_match_rate`).

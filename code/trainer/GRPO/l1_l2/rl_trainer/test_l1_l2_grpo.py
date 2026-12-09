@@ -44,7 +44,6 @@ class TestJointRewardDispatch(unittest.TestCase):
             "past_assignment": 0.8,
             "future_retrieval": 0.7,
             "n_interests": 4.0,
-            "name_rule_pass": 1.0,
             "coverage": 0.9,  # non-core signal: intentionally dropped
         }
         tok = Mock()
@@ -64,7 +63,6 @@ class TestJointRewardDispatch(unittest.TestCase):
         self.assertEqual(res["past_assignment"], 0.8)
         self.assertEqual(res["future_retrieval"], 0.7)
         self.assertEqual(res["n_interests"], 4.0)
-        self.assertEqual(res["name_rule_pass"], 1.0)
         self.assertIsNone(res["merge_ratio"])
         self.assertIsNone(res["merge_match_rate"])
         self.assertIsNone(res["add_match_rate"])
@@ -88,7 +86,7 @@ class TestJointRewardDispatch(unittest.TestCase):
             verl_reward.L2_SOURCE, all_add, [], extra, pool_file="pools.parquet", tokenizer=Mock()
         )
         self.assertEqual(set(res), {"score", *verl_reward.JOINT_METRIC_KEYS})
-        self.assertEqual(res["score"], 0.5)
+        self.assertEqual(res["score"], 0.0)
         self.assertEqual(res["rule_pass"], 1.0)
         self.assertEqual(res["merge_ratio"], 0.0)
         self.assertEqual(res["merge_match_rate"], 0.0)
@@ -96,7 +94,6 @@ class TestJointRewardDispatch(unittest.TestCase):
         self.assertIsNone(res["past_assignment"])
         self.assertIsNone(res["future_retrieval"])
         self.assertIsNone(res["n_interests"])
-        self.assertIsNone(res["name_rule_pass"])
 
         gate_only = verl_reward.compute_score(
             verl_reward.L2_SOURCE, all_add, [], extra, pool_file="pools.parquet", tokenizer=Mock(), l2_gate_only=True
@@ -104,6 +101,23 @@ class TestJointRewardDispatch(unittest.TestCase):
         self.assertEqual(gate_only["score"], 1.0)
         self.assertIsNone(gate_only["merge_match_rate"])
         self.assertIsNone(gate_only["add_match_rate"])
+
+        # Tokenizer is forwarded to L2 so newly-coined overlong merged_interest_name fails the gate.
+        class FakeTok:
+            def encode(self, text, add_special_tokens=False):
+                return [0] * (11 if text == "Way Too Long Merged Name" else 1)
+
+        overlong_merge = json.dumps({"decisions": [
+            {"action": "merge", "delta_interest_name": "Rock", "snapshot_interest_name": "Music",
+             "merged_interest_name": "Way Too Long Merged Name", "merged_actual_activity": "A"},
+            {"action": "add", "delta_interest_name": "Travel", "actual_activity": "B"},
+        ]})
+        bad = verl_reward.compute_score(
+            verl_reward.L2_SOURCE, overlong_merge, [], {**extra, "language": "en"},
+            pool_file="pools.parquet", tokenizer=FakeTok(),
+        )
+        self.assertEqual(bad["score"], 0.0)
+        self.assertEqual(bad["rule_pass"], 0.0)
 
     def test_rejects_unknown_data_source(self):
         with self.assertRaisesRegex(ValueError, "Unknown data_source"):
