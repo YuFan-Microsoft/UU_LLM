@@ -184,7 +184,7 @@ class DualPoolRewardTest(unittest.TestCase):
         return self.scorer(content(self.past), answer(count, evidence), None, self.future)
 
     def test_two_signal_mean_minus_the_interest_and_topic_count_penalties(self):
-        for count in (1, 3, 5, 9, 12, 18, 27):
+        for count in (1, 3, 5, 9, 12, 18, 20, 27):
             with self.subTest(count=count):
                 result = self.score(count)
                 # Every interest cites only P0, which I0 owns: 1 correct of `count` citations, and below 18 citations
@@ -193,20 +193,31 @@ class DualPoolRewardTest(unittest.TestCase):
                 self.assertAlmostEqual(result["past_assignment"], past)
                 # I<n> retrieves F<n>; the rest of the top 20 are other users' actions.
                 self.assertAlmostEqual(result["future_retrieval"], min(count, 20) / 20)
-                # 25 input signals: interest band [3, 5] (0.01/interest outside); topic cap 10 (0.005/topic above).
+                # 25 input signals: interest band [3, 5] (0.01/interest outside); topic cap 17 (0.001 * excess^2).
+                excess = max(0, count - 17)
                 penalty = (reward.INTEREST_PENALTY * max(0, 3 - count, count - 5)
-                           + reward.TOPIC_PENALTY * max(0, count - 10))
+                           + reward.TOPIC_PENALTY * excess * excess)
                 self.assertAlmostEqual(result["reward"], max(0.0, (past + min(count, 20) / 20) / 2 - penalty))
                 self.assertTrue(0 <= result["reward"] <= 1)
 
-    def test_topic_cap_and_one_sided_linear_penalty_above_sft_mean(self):
-        self.assertEqual([reward.topic_cap(n) for n in (1, 5, 10, 20, 50, 100, 200)],
-                         [1, 3, 5, 9, 16, 25, 40])
-        # 100 signals: free up to 25 topics, 0.005 per topic above 25 (no lower-side penalty).
-        for count in (0, 1, 10, 25):
+    def test_topic_cap_and_one_sided_quadratic_penalty(self):
+        self.assertEqual([reward.topic_cap(n) for n in (1, 5, 10, 20, 50, 100, 150, 200)],
+                         [1, 5, 10, 16, 23, 30, 36, 40])
+        for n in range(1, 201):
+            self.assertLessEqual(reward.topic_cap(n), reward.max_topics(n))
+            self.assertLessEqual(reward.max_topics(n), n)
+        # 100 signals: free up to 30 topics, 0.001 * excess^2 above 30 (no lower-side penalty).
+        for count in (0, 1, 10, 30):
             self.assertEqual(reward.topic_penalty(count, 100), 0.0)
-        self.assertAlmostEqual(reward.topic_penalty(26, 100), 0.005)
-        self.assertAlmostEqual(reward.topic_penalty(35, 100), 0.05)
+        self.assertAlmostEqual(reward.topic_penalty(31, 100), 0.001)
+        self.assertAlmostEqual(reward.topic_penalty(35, 100), 0.025)
+        self.assertAlmostEqual(reward.topic_penalty(40, 100), 0.1)
+        # 200 signals: free up to 40 topics (matching V1), escalating penalty above 40.
+        self.assertEqual(reward.topic_penalty(40, 200), 0.0)
+        self.assertAlmostEqual(reward.topic_penalty(41, 200), 0.001)
+        self.assertAlmostEqual(reward.topic_penalty(43, 200), 0.009)
+        self.assertAlmostEqual(reward.topic_penalty(50, 200), 0.1)
+        self.assertAlmostEqual(reward.topic_penalty(60, 200), 0.4)
 
     def test_interest_band_and_linear_penalty_outside_p10_to_p50(self):
         self.assertEqual([reward.interest_band(n) for n in (1, 5, 10, 20, 50, 100, 200)],
@@ -534,9 +545,9 @@ class TokenLimitRewardTest(unittest.TestCase):
         self.scorer = reward.L1Reward(embedder=FakeEmbedder(), tokenizer=fake_tokenizer())
         self.scorer.set_pools(["P0", "DP"], ["F0", "DF"])
 
-    def score(self, output=None, finish_reason=None):
+    def score(self, output=None, finish_reason=None, past=None):
         text = answer(1) if output is None else json.dumps(output)
-        return self.scorer(content(["P0"]), text, finish_reason, ["F0"])
+        return self.scorer(content(["P0"] if past is None else past), text, finish_reason, ["F0"])
 
     def test_non_english_or_untagged_interests_allow_looser_token_limits(self):
         for language in ("zh-Hans", "es", "mix", None):
@@ -580,7 +591,7 @@ class TokenLimitRewardTest(unittest.TestCase):
 
     def test_name_of_a_later_interest_rejects_whole_rollout(self):
         self.scorer.tokenizer = fake_tokenizer({"I1": 7})
-        result = self.score(json.loads(answer(2)))
+        result = self.score(json.loads(answer(2)), past=["P0", "DP"])
         self.assertFalse(result["rule_pass"])
         self.assertEqual(result["reward"], 0.0)
         self.assertEqual(result["violations"], ["interest_name_too_long"])
@@ -590,7 +601,7 @@ class TokenLimitRewardTest(unittest.TestCase):
         output = json.loads(answer(1))
         output["interests"][0]["topics"].append({"topic": "second", "evidence": [0]})
         self.scorer.tokenizer = fake_tokenizer({"second": 11})
-        result = self.score(output)
+        result = self.score(output, past=["P0", "DP"])
         self.assertEqual(result["queries"], [["I0: topic", "I0: second"]])
         self.assertFalse(result["rule_pass"])
         self.assertEqual(result["reward"], 0.0)
@@ -600,22 +611,22 @@ class TokenLimitRewardTest(unittest.TestCase):
         output = json.loads(answer(2))
         output["interests"][1]["topics"][0]["topic"] = "uncounted"
         self.scorer.tokenizer = fake_tokenizer({"uncounted": 11})
-        result = self.score(output)
+        result = self.score(output, past=["P0", "DP"])
         self.assertFalse(result["rule_pass"])
         self.assertEqual(result["reward"], 0.0)
         self.assertEqual(result["violations"], ["topic_too_long"])
 
     def test_total_topic_hard_gate(self):
-        self.assertEqual([reward.max_topics(n) for n in (1, 5, 10, 20, 50, 100, 200)],
-                         [2, 7, 12, 18, 34, 54, 85])
-        # 1 input signal: max_topics(1) = 2.
-        at_cap = topics_answer([[(f"t{i}", [0]) for i in range(2)]])
+        self.assertEqual([reward.max_topics(n) for n in (1, 5, 10, 15, 20, 50, 100, 200)],
+                         [1, 5, 10, 15, 18, 34, 54, 85])
+        # 1 input signal: max_topics(1) = 1 (topics can never exceed the input signal count).
+        at_cap = topics_answer([[("t0", [0])]])
         result = self.scorer(content(["P0"]), at_cap, None, ["F0"])
         self.assertTrue(result["rule_pass"])
         self.assertEqual(result["violations"], [])
         self.assertGreater(result["reward"], 0.0)
-        # 3 topics across interests exceeds max_topics(1) = 2 -> too_many_topics, reward = 0.
-        over_cap = topics_answer([[(f"t{i}", [0]) for i in range(2)], [("u0", [0])]])
+        # 2 topics for 1 signal exceeds max_topics(1) = 1 -> too_many_topics, reward = 0.
+        over_cap = topics_answer([[("t0", [0])], [("u0", [0])]])
         over = self.scorer(content(["P0"]), over_cap, None, ["F0"])
         self.assertFalse(over["rule_pass"])
         self.assertEqual(over["violations"], ["too_many_topics"])

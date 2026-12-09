@@ -19,9 +19,9 @@ data, or takes the answers a GRPO run generated at one validation step, and scor
 The reward of one answer is 0 when it breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation,
 any `interest_name` or `topic` over its label token limit in generation-tokenizer tokens: 6 / 10 for `interest_name`
 and 10 / 12 for `topic` when the interest's cited actions are English / otherwise; total topics over
-`round(2.5 × signals^(2/3))`; or cut at max_tokens), else the mean of two signals, each in [0, 1], minus
-`interest_penalty` (0.01 per interest outside `interest_band`) and `topic_penalty` (0.005 per topic above
-`round(1.175 × signals^(2/3))`), at least 0. Token counts
+`min(signals, round(2.5 × signals^(2/3)))`; or cut at max_tokens), else the mean of two signals, each in [0, 1], minus
+`interest_penalty` (0.01 per interest outside `interest_band`) and `topic_penalty` (`0.001 × excess²` above
+`min(max_topics, round(4.8 × signals^0.4))`), at least 0. Token counts
 exclude special tokens and apply to every name and topic;
 `actual_activity` has no such limit. Both signals use the same queries, one per topic written:
 `<interest name>: <topic>`, embedded with Qwen3-Embedding, and weigh every action by

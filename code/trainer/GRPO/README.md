@@ -28,7 +28,8 @@ GRPO/
 ## Reward
 
 0 when the answer breaks the Layer-1 rules (not V3 JSON, any `user_profile_rules` violation, any `interest_name` or
-`topic` over its label token limit, total topics over `round(2.5 × signals^(2/3))` (~SFT P99), cut at the response
+`topic` over its label token limit, total topics over `min(signals, round(2.5 × signals^(2/3)))` (~SFT P99, never above
+`signals`), cut at the response
 length), else the mean of two signals, each in [0, 1],
 minus **a two-sided interest-count band penalty** (`interest_penalty`) and **a one-sided topic-count penalty**
 (`topic_penalty`), never below 0:
@@ -39,10 +40,12 @@ left out), i.e. their geometric mean (median P50 is 1.03 times it, P10 0.60, P90
 rounded **[P10, P50]** interval: `floor = max(1, round(0.60 × target))`, `cap = max(floor, round(1.03 × target))`
 (`INTEREST_FLOOR_RATIO`, `INTEREST_CAP_RATIO`), i.e. `[1, 2]` at 5 signals, `[2, 3]` at 10, `[3, 5]` at 20, `[4, 7]`
 at 50, `[6, 10]` at 100 and `[8, 14]` at 200. 0.01 is about what 3 correctly owned actions of a ~200-action user earn.
-For total topics across all interests, `topic_penalty` subtracts **0.005 per topic above `topic_cap`** (`TOPIC_PENALTY`,
-`topic_cap = max(1, round(1.175 × signals^(2/3)))`, the SFT topic-count mean fit: 1 at 1 signal, 3 at 5, 5 at 10, 9 at
-20, 16 at 50, 25 at 100, and 40 at 200), keeping topic counts compact while the `2.5 × signals^(2/3)` hard gate stays as
-a safety net.
+For total topics across all interests, `topic_penalty` subtracts **0.001 × excess²** (`TOPIC_PENALTY`) above
+`topic_cap = min(max_topics, max(1, round(4.8 × signals^0.4)))` (1 at 1 signal, 5 at 5, 10 at 10, 16 at 20, 23 at 50,
+30 at 100, 36 at 150, and 40 at 200), leaving light users unrestricted (equal to `signals` up to 10 signals and wide
+at 20–50) while converging to the V1 SFT-mean cap of 40 for heavy 200-signal users, with a gentle initial ramp (+0.001
+at +1, +0.009 at +3) and a steep wall against bloat (+0.025 at +5, +0.10 at +10, +0.40 at +20); the
+`min(signals, round(2.5 × signals^(2/3)))` hard gate stays as a safety net.
 The signals see topics only, so the interest count is free to them: a penalty on every interest collapsed answers to a
 single interest holding every topic (99% of answers at step 400), a cap only (0.01 per interest beyond
 ceil(1.56 × signals^0.4)) kept counts compact through step 700 but left nothing stopping a collapse to 1 later, and a
