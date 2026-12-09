@@ -266,7 +266,7 @@ def main() -> None:
                              "train-*.parquet, test-*.parquet); default: download them from Hugging Face to a temporary "
                              "directory (token: HF_TOKEN, else hf_token.txt or HF_Key in UU_LLM or the directory above "
                              "it)")
-    parser.add_argument("--batch_size", type=int, default=128, help="data.train_batch_size of the run (prompts)")
+    parser.add_argument("--batch_size", type=int, default=64, help="data.train_batch_size of the run (prompts)")
     parser.add_argument("--num_train_batches", type=int, default=0, help="Training batches to keep (0 = all)")
     parser.add_argument("--num_val", type=int, default=64,
                         help="Validation prompts, from the test split (one batch, one pool)")
