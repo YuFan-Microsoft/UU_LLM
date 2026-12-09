@@ -2,7 +2,7 @@
 # L1 GRPO (no KL) with optional multi-task SFT replay.
 # Based on RecSysSummer SIDReasoner phase3_rl/RL_training_script_no_kl.sh.
 # Usage: bash run_l1_grpo.sh [Hydra overrides]
-# Defaults: 64 prompts x 16 answers; replay 2 rows/GPU, coefficient 0.1.
+# Defaults: 128 prompts x 16 answers; replay 2 rows/GPU, coefficient 0.1.
 # Limits: context 25600 tokens, response 8192 tokens.
 # SFT_REPLAY=0 disables replay and extra SFT evaluation.
 # Reward: mean of past_assignment (visible actions owned by the topic citing them, within the user, over the
@@ -37,7 +37,7 @@ REPLAY_SUFFIX=""
 EXPERIMENT_NAME=${EXPERIMENT_NAME:-GRPO_L1_no_kl_qwen3_5_4B_$(basename "$CHECKPOINT")$REPLAY_SUFFIX}
 PROJECT_NAME=${PROJECT_NAME:-MAI_Profile_SLM_V3_RL}
 OUTPUT_DIR=${OUTPUT_DIR:-$GRPO_DIR/outputs/$EXPERIMENT_NAME}
-TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-64}
+TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-128}
 N=${N:-16}
 SEED=${SEED:-0}
 MAX_MODEL_LEN=25600

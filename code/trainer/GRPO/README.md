@@ -84,7 +84,7 @@ retrieves the user's next-week messenger action at rank 1, and citing such actio
   is exact to the topic, not just the interest. Below 0.7 of the weight, citing less costs; above it only
   correctness counts, so skipping noise is free and a wrong citation always costs (the V35 GPT-5.6 labels cite 0.78
   of the input actions on average, 0.67 at P25, unweighted).
-- `future_retrieval` (across the batch): every next-week action of every batch user (64 by default) is scored by its
+- `future_retrieval` (across the batch): every next-week action of every batch user (128 by default) is scored by its
   most similar topic of this answer; other users' answers play no part, their next-week actions are the
   distractors. Of the top B_eff, B_eff = max(1, round(sum(target_weights))) (capped at the user's distinct next-week
   actions), the weight of this user's actions over ideal, the weight sum of this user's B_eff heaviest next-week
@@ -189,7 +189,7 @@ script.
 | Setting | Value |
 | --- | --- |
 | Start | `unified_slm_VFinal_F16A/4B/Final_CKPT` (also the case-study default) |
-| Batch | 64 prompts (users) x 16 answers, sampled at temperature 1.0 / top-p 1.0 |
+| Batch | 128 prompts (users) x 16 answers, sampled at temperature 1.0 / top-p 1.0 |
 | Advantage | GRPO: reward minus the group mean, divided by the group std; no KL |
 | Lengths | total context <= 25600 tokens; prompt <= 17408 (longer rows are dropped by the data step), answer <= 8192 |
 | Update | one PPO epoch over one mini-batch; add 0.1 times SFT replay NLL before the same optimizer step |
